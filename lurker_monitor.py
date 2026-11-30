@@ -6,24 +6,54 @@ import time
 import datetime
 import csv
 import urllib.request
+import urllib.parse
 import json
+import os
+import winsound
+
+CONFIG_FILE = "twitch_config.json"
 
 class TwitchLurkerMonitor:
     def __init__(self, root):
         self.root = root
-        self.root.title("Twitch Lurker Monitor")
-        self.root.geometry("950x600")
+        self.root.title("Twitch Lurker Monitor Pro")
+        self.root.geometry("1020x660")
         self.root.configure(bg="#18181b")
 
         self.running = False
         self.channel = ""
+        self.broadcaster_id = ""
         self.sock = None
         self.users = {}
+        self.vips = set()
+        self.mods = set()
+        self.alerted_users = set()
         self.lock = threading.Lock()
 
+        self.config = self.load_config()
         self.setup_styles()
         self.build_ui()
         self.update_ui_loop()
+
+    def load_config(self):
+        if os.path.exists(CONFIG_FILE):
+            try:
+                with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                pass
+        return {"channel": "", "client_id": "", "oauth_token": "", "sound_alerts": True, "popup_alerts": True}
+
+    def save_config(self):
+        data = {
+            "channel": self.channel_entry.get().strip().lower().lstrip("#"),
+            "client_id": self.client_id_entry.get().strip(),
+            "oauth_token": self.token_entry.get().strip().replace("oauth:", ""),
+            "sound_alerts": self.sound_var.get(),
+            "popup_alerts": self.popup_var.get()
+        }
+        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
 
     def setup_styles(self):
         style = ttk.Style()
@@ -43,34 +73,59 @@ class TwitchLurkerMonitor:
         style.map("Treeview", background=[("selected", "#9147ff")])
 
     def build_ui(self):
-        top_frame = tk.Frame(self.root, bg="#18181b", pady=12, padx=15)
+        # Row 1: Channel & Controls
+        top_frame = tk.Frame(self.root, bg="#18181b", pady=10, padx=15)
         top_frame.pack(fill="x")
 
         tk.Label(top_frame, text="Channel:", bg="#18181b", fg="#efeff1", font=("Segoe UI", 10, "bold")).pack(side="left")
-        
         self.channel_entry = tk.Entry(top_frame, bg="#26262c", fg="#efeff1", insertbackground="white",
-                                      font=("Segoe UI", 11), relief="flat", width=20)
-        self.channel_entry.pack(side="left", padx=(8, 12), ipady=4)
-        self.channel_entry.bind("<Return>", lambda e: self.toggle_monitoring())
+                                      font=("Segoe UI", 10), relief="flat", width=18)
+        self.channel_entry.insert(0, self.config.get("channel", ""))
+        self.channel_entry.pack(side="left", padx=(6, 12), ipady=4)
 
         self.start_btn = tk.Button(top_frame, text="Start Monitoring", bg="#9147ff", fg="white",
                                    font=("Segoe UI", 10, "bold"), relief="flat", padx=14, pady=4,
                                    command=self.toggle_monitoring, cursor="hand2")
-        self.start_btn.pack(side="left", padx=(0, 10))
+        self.start_btn.pack(side="left", padx=(0, 8))
 
         self.export_btn = tk.Button(top_frame, text="Export CSV", bg="#26262c", fg="#efeff1",
                                     font=("Segoe UI", 10), relief="flat", padx=12, pady=4,
                                     command=self.export_csv, cursor="hand2")
-        self.export_btn.pack(side="left")
+        self.export_btn.pack(side="left", padx=(0, 12))
 
-        tk.Label(top_frame, text="Filter:", bg="#18181b", fg="#adadb8", font=("Segoe UI", 10)).pack(side="right", padx=(10, 5))
+        self.sound_var = tk.BooleanVar(value=self.config.get("sound_alerts", True))
+        self.popup_var = tk.BooleanVar(value=self.config.get("popup_alerts", True))
+
+        tk.Checkbutton(top_frame, text="Sound Alert (VIP/Mod)", variable=self.sound_var, bg="#18181b", fg="#efeff1",
+                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=6)
+        tk.Checkbutton(top_frame, text="Popup Alert", variable=self.popup_var, bg="#18181b", fg="#efeff1",
+                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=6)
+
+        # Row 2: Twitch Auth Credentials
+        auth_frame = tk.Frame(self.root, bg="#18181b", pady=6, padx=15)
+        auth_frame.pack(fill="x")
+
+        tk.Label(auth_frame, text="Client ID:", bg="#18181b", fg="#adadb8", font=("Segoe UI", 9, "bold")).pack(side="left")
+        self.client_id_entry = tk.Entry(auth_frame, bg="#26262c", fg="#efeff1", insertbackground="white",
+                                        font=("Segoe UI", 9), relief="flat", width=26)
+        self.client_id_entry.insert(0, self.config.get("client_id", ""))
+        self.client_id_entry.pack(side="left", padx=(6, 14), ipady=3)
+
+        tk.Label(auth_frame, text="OAuth Token:", bg="#18181b", fg="#adadb8", font=("Segoe UI", 9, "bold")).pack(side="left")
+        self.token_entry = tk.Entry(auth_frame, bg="#26262c", fg="#efeff1", insertbackground="white",
+                                    font=("Segoe UI", 9), relief="flat", width=30, show="*")
+        self.token_entry.insert(0, self.config.get("oauth_token", ""))
+        self.token_entry.pack(side="left", padx=(6, 12), ipady=3)
+
+        tk.Label(auth_frame, text="Filter:", bg="#18181b", fg="#adadb8", font=("Segoe UI", 9)).pack(side="right", padx=(8, 4))
         self.search_var = tk.StringVar()
-        self.search_entry = tk.Entry(top_frame, textvariable=self.search_var, bg="#26262c", fg="#efeff1",
-                                     insertbackground="white", font=("Segoe UI", 10), relief="flat", width=18)
+        self.search_entry = tk.Entry(auth_frame, textvariable=self.search_var, bg="#26262c", fg="#efeff1",
+                                     insertbackground="white", font=("Segoe UI", 9), relief="flat", width=16)
         self.search_entry.pack(side="right", ipady=3)
 
+        # Row 3: Status & Live Counters
         stats_frame = tk.Frame(self.root, bg="#0e0e10", pady=8, padx=15)
-        stats_frame.pack(fill="x")
+        stats_frame.pack(fill="x", pady=(6, 0))
 
         self.status_label = tk.Label(stats_frame, text="Status: Idle", bg="#0e0e10", fg="#adadb8", font=("Segoe UI", 9, "bold"))
         self.status_label.pack(side="left")
@@ -79,20 +134,22 @@ class TwitchLurkerMonitor:
                                      bg="#0e0e10", fg="#efeff1", font=("Segoe UI", 9))
         self.counts_label.pack(side="right")
 
+        # Main Table
         table_frame = tk.Frame(self.root, bg="#18181b", padx=15, pady=10)
         table_frame.pack(fill="both", expand=True)
 
-        columns = ("username", "status", "joined", "left", "duration", "messages", "role")
+        columns = ("username", "badge", "status", "joined", "left", "duration", "messages", "role")
         self.tree = ttk.Treeview(table_frame, columns=columns, show="headings")
 
         headers = {
             "username": ("Username", 160),
-            "status": ("Status", 90),
-            "joined": ("First Joined", 110),
-            "left": ("Last Left", 110),
-            "duration": ("Time in Chat", 120),
-            "messages": ("Messages", 90),
-            "role": ("Type", 100)
+            "badge": ("Badge", 90),
+            "status": ("Status", 85),
+            "joined": ("First Joined", 105),
+            "left": ("Last Left", 105),
+            "duration": ("Time in Chat", 115),
+            "messages": ("Messages", 85),
+            "role": ("Activity", 95)
         }
 
         for col, (text, width) in headers.items():
@@ -101,24 +158,103 @@ class TwitchLurkerMonitor:
 
         scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
-
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
+    def helix_request(self, endpoint, params=None):
+        client_id = self.client_id_entry.get().strip()
+        token = self.token_entry.get().strip().replace("oauth:", "")
+        if not client_id or not token:
+            return None
+
+        url = f"https://twitch.tv{endpoint}"
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+
+        req = urllib.request.Request(url, headers={
+            "Client-ID": client_id,
+            "Authorization": f"Bearer {token}"
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            return None
+
+    def fetch_channel_roles(self):
+        user_data = self.helix_request("users", {"login": self.channel})
+        if not user_data or not user_data.get("data"):
+            return
+        self.broadcaster_id = user_data["data"]["id"]
+
+        mods_data = self.helix_request("moderation/mods", {"broadcaster_id": self.broadcaster_id, "first": 100})
+        if mods_data and "data" in mods_data:
+            self.mods = {m["user_login"].lower() for m in mods_data["data"]}
+
+        vips_data = self.helix_request("channels/vips", {"broadcaster_id": self.broadcaster_id, "first": 100})
+        if vips_data and "data" in vips_data:
+            self.vips = {v["user_login"].lower() for v in vips_data["data"]}
+
+    def get_badge(self, username):
+        if username == self.channel:
+            return "Streamer"
+        if username in self.mods:
+            return "MOD"
+        if username in self.vips:
+            return "VIP"
+        return "Viewer"
+
+    def trigger_vip_mod_alert(self, username, badge):
+        if username in self.alerted_users or badge not in ("MOD", "VIP"):
+            return
+        self.alerted_users.add(username)
+
+        if self.sound_var.get():
+            def beep():
+                try:
+                    winsound.Beep(880, 140)
+                    winsound.Beep(1175, 200)
+                except Exception:
+                    pass
+            threading.Thread(target=beep, daemon=True).start()
+
+        if self.popup_var.get():
+            self.root.after(0, lambda: self.show_toast_popup(username, badge))
+
+    def show_toast_popup(self, username, badge):
+        toast = tk.Toplevel(self.root)
+        toast.overrideredirect(True)
+        toast.attributes("-topmost", True)
+        toast.configure(bg="#9147ff")
+
+        x = self.root.winfo_rootx() + self.root.winfo_width() - 310
+        y = self.root.winfo_rooty() + 50
+        toast.geometry(f"290x70+{x}+{y}")
+
+        inner = tk.Frame(toast, bg="#1f1f23", padx=12, pady=8)
+        inner.pack(fill="both", expand=True, padx=2, pady=2)
+
+        color = "#00f593" if badge == "MOD" else "#ff69b4"
+        tk.Label(inner, text=f"{badge} JOINED CHAT!", bg="#1f1f23", fg=color, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        tk.Label(inner, text=f"{username} just entered #{self.channel}", bg="#1f1f23", fg="#efeff1", font=("Segoe UI", 10)).pack(anchor="w")
+
+        toast.after(5000, toast.destroy)
+
     def toggle_monitoring(self):
         if not self.running:
             ch = self.channel_entry.get().strip().lower().lstrip("#")
             if not ch:
                 messagebox.showwarning("Missing Channel", "Please enter a Twitch channel name.")
                 return
+            self.save_config()
             self.channel = ch
             self.users.clear()
+            self.alerted_users.clear()
             self.running = True
             self.start_btn.config(text="Stop Monitoring", bg="#eb0400")
             self.channel_entry.config(state="disabled")
-            self.status_label.config(text=f"Status: Connected to #{self.channel}", fg="#00f593")
+            self.status_label.config(text=f"Status: Connecting to #{self.channel}...", fg="#00f593")
 
-            threading.Thread(target=self.irc_worker, daemon=True).start()
-            threading.Thread(target=self.api_poller, daemon=True).start()
+            threading.Thread(target=self.startup_worker, daemon=True).start()
         else:
             self.running = False
             if self.sock:
@@ -138,15 +274,23 @@ class TwitchLurkerMonitor:
             self.channel_entry.config(state="normal")
             self.status_label.config(text="Status: Stopped", fg="#adadb8")
 
+    def startup_worker(self):
+        self.fetch_channel_roles()
+        mode = "Helix Auth + IRC" if self.broadcaster_id else "Public IRC Mode"
+        self.root.after(0, lambda: self.status_label.config(text=f"Status: Connected to #{self.channel} ({mode})", fg="#00f593"))
+        threading.Thread(target=self.irc_worker, daemon=True).start()
+        threading.Thread(target=self.api_poller, daemon=True).start()
     def record_join(self, username):
         if not username or username.startswith("justinfan"):
             return
+        badge = self.get_badge(username)
         now = time.time()
         now_str = datetime.datetime.now().strftime("%H:%M:%S")
         with self.lock:
             if username not in self.users:
                 self.users[username] = {
                     "username": username,
+                    "badge": badge,
                     "present": True,
                     "first_joined": now_str,
                     "last_left": "-",
@@ -158,6 +302,9 @@ class TwitchLurkerMonitor:
                 self.users[username]["present"] = True
                 self.users[username]["last_join_ts"] = now
                 self.users[username]["last_left"] = "-"
+            self.users[username]["badge"] = badge
+
+        self.trigger_vip_mod_alert(username, badge)
 
     def record_part(self, username):
         if not username:
@@ -182,9 +329,16 @@ class TwitchLurkerMonitor:
                 self.sock = socket.socket()
                 self.sock.settimeout(15)
                 self.sock.connect(("irc.chat.twitch.tv", 6667))
-                self.sock.send(b"CAP REQ :twitch.tv/membership\r\n")
-                self.sock.send(b"PASS SCHMOOPIIE\r\n")
-                self.sock.send(f"NICK justinfan{int(time.time()) % 90000 + 10000}\r\n".encode())
+                self.sock.send(b"CAP REQ :twitch.tv/membership twitch.tv/tags\r\n")
+
+                token = self.token_entry.get().strip().replace("oauth:", "")
+                if token:
+                    self.sock.send(f"PASS oauth:{token}\r\n".encode())
+                    self.sock.send(f"NICK {self.channel}\r\n".encode())
+                else:
+                    self.sock.send(b"PASS SCHMOOPIIE\r\n")
+                    self.sock.send(f"NICK justinfan{int(time.time()) % 90000 + 10000}\r\n".encode())
+
                 self.sock.send(f"JOIN #{self.channel}\r\n".encode())
 
                 buffer = ""
@@ -208,15 +362,24 @@ class TwitchLurkerMonitor:
             self.sock.send(b"PONG :tmi.twitch.tv\r\n")
             return
 
+        if line.startswith("@"):
+            tags_part, line = line.split(" ", 1)
+            if "moderator=1" in tags_part and "!" in line:
+                u = line.split("!")[0][1:].lower()
+                self.mods.add(u)
+            if "vip/1" in tags_part and "!" in line:
+                u = line.split("!")[0][1:].lower()
+                self.vips.add(u)
+
         parts = line.split(" ")
         if len(parts) < 3:
             return
 
-        prefix = parts[0]
-        command = parts[1]
+        prefix = parts
+        command = parts
 
         if "!" in prefix:
-            username = prefix[1:].split("!")[0].lower()
+            username = prefix[1:].split("!").lower()
             if command == "JOIN":
                 self.record_join(username)
             elif command == "PART":
@@ -228,31 +391,35 @@ class TwitchLurkerMonitor:
                 names = line.split(":", 2)[-1].strip().split(" ")
                 for name in names:
                     self.record_join(name.lower())
+
     def api_poller(self):
-        url = f"https://twitch.tv{self.channel}/chatters"
         while self.running:
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=8) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    chatters = data.get("chatters", {})
-                    current_set = set()
-                    for group in chatters.values():
-                        for user in group:
-                            current_set.add(user.lower())
+            current_set = set()
+            if self.broadcaster_id:
+                cursor = None
+                while True:
+                    params = {"broadcaster_id": self.broadcaster_id, "moderator_id": self.broadcaster_id, "first": 1000}
+                    if cursor:
+                        params["after"] = cursor
+                    res = self.helix_request("chat/chatters", params)
+                    if not res or "data" not in res:
+                        break
+                    for item in res["data"]:
+                        current_set.add(item["user_login"].lower())
+                    cursor = res.get("pagination", {}).get("cursor")
+                    if not cursor:
+                        break
 
-                    if current_set:
-                        for user in current_set:
-                            self.record_join(user)
-                        with self.lock:
-                            tracked = list(self.users.keys())
-                        for user in tracked:
-                            if user not in current_set:
-                                self.record_part(user)
-            except Exception:
-                pass
+            if current_set:
+                for user in current_set:
+                    self.record_join(user)
+                with self.lock:
+                    tracked = list(self.users.keys())
+                for user in tracked:
+                    if user not in current_set:
+                        self.record_part(user)
 
-            for _ in range(30):
+            for _ in range(20):
                 if not self.running:
                     break
                 time.sleep(1)
@@ -284,11 +451,12 @@ class TwitchLurkerMonitor:
                     else:
                         chatter_count += 1
 
-                if query and query not in u["username"]:
+                if query and query not in u["username"] and query not in u["badge"].lower():
                     continue
 
                 snapshot.append((
                     u["username"],
+                    u["badge"],
                     "In Chat" if u["present"] else "Left",
                     u["first_joined"],
                     u["last_left"],
@@ -298,15 +466,15 @@ class TwitchLurkerMonitor:
                     total_sec
                 ))
 
-        snapshot.sort(key=lambda x: (x[1] == "In Chat", x[7]), reverse=True)
+        snapshot.sort(key=lambda x: (x == "In Chat", x in ("Streamer", "MOD", "VIP"), x), reverse=True)
 
         selected = self.tree.selection()
-        selected_user = self.tree.item(selected[0])["values"][0] if selected else None
+        selected_user = self.tree.item(selected)["values"] if selected else None
 
         self.tree.delete(*self.tree.get_children())
         for row in snapshot:
-            item_id = self.tree.insert("", "end", values=row[:7])
-            if selected_user and row[0] == selected_user:
+            item_id = self.tree.insert("", "end", values=row[:8])
+            if selected_user and row == selected_user:
                 self.tree.selection_set(item_id)
 
         self.counts_label.config(
@@ -318,7 +486,7 @@ class TwitchLurkerMonitor:
     def sort_column(self, col, reverse):
         items = [(self.tree.set(k, col), k) for k in self.tree.get_children("")]
         if col == "messages":
-            items.sort(key=lambda t: int(t[0]), reverse=reverse)
+            items.sort(key=lambda t: int(t), reverse=reverse)
         else:
             items.sort(reverse=reverse)
         for index, (_, k) in enumerate(items):
@@ -340,11 +508,12 @@ class TwitchLurkerMonitor:
         now = time.time()
         with self.lock, open(file_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
-            writer.writerow(["Username", "Status", "First Joined", "Last Left", "Time in Chat", "Messages", "Type"])
+            writer.writerow(["Username", "Badge", "Status", "First Joined", "Last Left", "Time in Chat", "Messages", "Activity"])
             for u in self.users.values():
                 total_sec = u["accumulated"] + (now - u["last_join_ts"] if u["present"] else 0)
                 writer.writerow([
                     u["username"],
+                    u["badge"],
                     "In Chat" if u["present"] else "Left",
                     u["first_joined"],
                     u["last_left"],
