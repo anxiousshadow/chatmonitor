@@ -5,3 +5,4 @@ Leave this file empty (or add a single comment) since the app uses Python's buil
 
 ```text
 # Uses Python standard library only
+pillow
