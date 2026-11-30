@@ -1,0 +1,7 @@
+---
+
+### 2. `requirements.txt`
+Leave this file empty (or add a single comment) since the app uses Python's built-in libraries (`tkinter`, `socket`, `threading`, `csv`, `urllib`) so there are zero dependency conflicts during compilation.
+
+```text
+# Uses Python standard library only
