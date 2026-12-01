@@ -28,7 +28,7 @@ jobs:
 
       - name: Build EXE
         run: |
-          pyinstaller --noconfirm --onefile --windowed --icon=app_icon.ico --name "TwitchLurkerMonitor" lurker_monitor.py
+          pyinstaller --noconfirm --onefile --windowed --icon=app_icon.ico --add-data "app_icon.ico;." --name "TwitchLurkerMonitor" lurker_monitor.py
 
       - name: Upload EXE Artifact
         uses: actions/upload-artifact@v4
