@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.error
 import json
 import os
+import sys
 import winsound
 
 CONFIG_FILE = "twitch_config.json"
@@ -20,6 +21,12 @@ class TwitchLurkerMonitor:
         self.root.title("Twitch Lurker Monitor Pro")
         self.root.geometry("1020x660")
         self.root.configure(bg="#18181b")
+
+        try:
+            base_path = getattr(sys, "_MEIPASS", os.path.abspath("."))
+            self.root.iconbitmap(os.path.join(base_path, "app_icon.ico"))
+        except Exception:
+            pass
 
         self.running = False
         self.channel = ""
@@ -35,6 +42,7 @@ class TwitchLurkerMonitor:
         self.setup_styles()
         self.build_ui()
         self.update_ui_loop()
+
 
     def load_config(self):
         if os.path.exists(CONFIG_FILE):
