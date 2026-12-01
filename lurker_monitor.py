@@ -173,8 +173,8 @@ class TwitchLurkerMonitor:
         if not client_id or not token:
             return None, "No Auth"
 
-url = "https://twitch.tv" + endpoint.lstrip("/")
-            headers = {
+        url = "https://twitch.tv" + endpoint.lstrip("/")
+        headers = {
             "Client-ID": client_id,
             "Authorization": f"Bearer {token}"
         }
