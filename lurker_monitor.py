@@ -18,7 +18,7 @@ class TwitchLurkerMonitor:
     def __init__(self, root):
         self.root = root
         self.root.title("Twitch Lurker Monitor Pro")
-        self.root.geometry("1020x660")
+        self.root.geometry("1040x660")
         self.root.configure(bg="#18181b")
 
         try:
@@ -95,6 +95,11 @@ class TwitchLurkerMonitor:
                                    command=self.toggle_monitoring, cursor="hand2")
         self.start_btn.pack(side="left", padx=(0, 8))
 
+        self.test_btn = tk.Button(top_frame, text="Test Auth", bg="#26262c", fg="#efeff1",
+                                  font=("Segoe UI", 10), relief="flat", padx=10, pady=4,
+                                  command=self.test_auth, cursor="hand2")
+        self.test_btn.pack(side="left", padx=(0, 8))
+
         self.export_btn = tk.Button(top_frame, text="Export CSV", bg="#26262c", fg="#efeff1",
                                     font=("Segoe UI", 10), relief="flat", padx=12, pady=4,
                                     command=self.export_csv, cursor="hand2")
@@ -110,15 +115,15 @@ class TwitchLurkerMonitor:
         auth_frame = tk.Frame(self.root, bg="#18181b", pady=6, padx=15)
         auth_frame.pack(fill="x")
 
-        tk.Label(auth_frame, text="Client ID (Optional):", bg="#18181b", fg="#adadb8", font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Label(auth_frame, text="Client ID:", bg="#18181b", fg="#adadb8", font=("Segoe UI", 9, "bold")).pack(side="left")
         self.client_id_entry = tk.Entry(auth_frame, bg="#26262c", fg="#efeff1", insertbackground="white",
-                                        font=("Segoe UI", 9), relief="flat", width=24)
+                                        font=("Segoe UI", 9), relief="flat", width=26)
         self.client_id_entry.insert(0, self.config.get("client_id", ""))
         self.client_id_entry.pack(side="left", padx=(6, 14), ipady=3)
 
-        tk.Label(auth_frame, text="OAuth Token (Optional):", bg="#18181b", fg="#adadb8", font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Label(auth_frame, text="OAuth Token:", bg="#18181b", fg="#adadb8", font=("Segoe UI", 9, "bold")).pack(side="left")
         self.token_entry = tk.Entry(auth_frame, bg="#26262c", fg="#efeff1", insertbackground="white",
-                                    font=("Segoe UI", 9), relief="flat", width=26, show="*")
+                                    font=("Segoe UI", 9), relief="flat", width=28, show="*")
         self.token_entry.insert(0, self.config.get("oauth_token", ""))
         self.token_entry.pack(side="left", padx=(6, 12), ipady=3)
 
@@ -173,7 +178,7 @@ class TwitchLurkerMonitor:
         if not client_id or not token:
             return None, "No Auth"
 
-        url = "https://twitch.tv" + endpoint.lstrip("/")
+        url = "/".join(["https:/", "api.twitch.tv", "helix", endpoint.lstrip("/")])
         headers = {
             "Client-ID": client_id,
             "Authorization": f"Bearer {token}"
@@ -185,6 +190,28 @@ class TwitchLurkerMonitor:
             return resp.json(), None
         except Exception as e:
             return None, str(e)
+
+    def test_auth(self):
+        ch = self.channel_entry.get().strip().lower().lstrip("#")
+        if not ch:
+            messagebox.showwarning("Missing Channel", "Enter your Twitch channel name first.")
+            return
+        self.save_config()
+
+        def worker():
+            res, err = self.helix_request("users", {"login": ch})
+            if err or not res or not res.get("data"):
+                self.root.after(0, lambda: messagebox.showerror("Auth Failed", f"Could not verify channel/token:\n{err or 'Channel not found'}"))
+                return
+            bid = next(iter(res["data"]))["id"]
+            chat_res, chat_err = self.helix_request("chat/chatters", {"broadcaster_id": bid, "moderator_id": bid, "first": 5})
+            if chat_err:
+                self.root.after(0, lambda: messagebox.showwarning("Partial Auth", f"Connected to {ch}, but Get Chatters failed:\n{chat_err}\n\nMake sure you own or mod #{ch} and checked moderator:read:chatters."))
+            else:
+                total = chat_res.get("total", len(chat_res.get("data", [])))
+                self.root.after(0, lambda: messagebox.showinfo("Success!", f"Connected to #{ch}!\nTwitch sees {total} users currently in chat."))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def fetch_channel_roles(self):
         user_res, err = self.helix_request("users", {"login": self.channel})
@@ -390,11 +417,12 @@ class TwitchLurkerMonitor:
                 if "vip/1" in tags_part:
                     self.vips.add(u)
 
-        parts = line.split(" ")
+        parts = line.split(" ", 3)
         if len(parts) < 3:
             return
 
-        prefix, command, target = parts
+        prefix = parts[0]
+        command = parts[1]
 
         if "!" in prefix:
             bang_left, _, _ = prefix.partition("!")
@@ -498,7 +526,7 @@ class TwitchLurkerMonitor:
                     total_sec
                 ))
 
-        snapshot.sort(key=lambda x: (x == "In Chat", x in ("Streamer", "MOD", "VIP"), x), reverse=True)
+        snapshot.sort(key=lambda x: (x[2] == "In Chat", x[1] in ("Streamer", "MOD", "VIP"), x[8]), reverse=True)
 
         selected = self.tree.selection()
         selected_user = None
