@@ -23,7 +23,7 @@ class TwitchLurkerMonitor:
     def __init__(self, root):
         self.root = root
         self.root.title("Twitch Lurker Monitor Pro")
-        self.root.geometry("1080x660")
+        self.root.geometry("1120x660")
         self.root.configure(bg="#18181b")
 
         try:
@@ -44,6 +44,7 @@ class TwitchLurkerMonitor:
 
         self.config = self.load_config()
         self.ignored_bots = {b.strip().lower() for b in self.config.get("ignored_bots", DEFAULT_IGNORED_BOTS) if b.strip()}
+        self.custom_wav = self.config.get("custom_wav", "")
 
         self.setup_styles()
         self.build_ui()
@@ -62,6 +63,7 @@ class TwitchLurkerMonitor:
             "oauth_token": "",
             "sound_alerts": True,
             "popup_alerts": True,
+            "custom_wav": "",
             "ignored_bots": DEFAULT_IGNORED_BOTS
         }
 
@@ -72,6 +74,7 @@ class TwitchLurkerMonitor:
             "oauth_token": self.token_entry.get().strip().replace("oauth:", ""),
             "sound_alerts": self.sound_var.get(),
             "popup_alerts": self.popup_var.get(),
+            "custom_wav": self.custom_wav,
             "ignored_bots": sorted(self.ignored_bots)
         }
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
@@ -100,7 +103,7 @@ class TwitchLurkerMonitor:
 
         tk.Label(top_frame, text="Channel:", bg="#18181b", fg="#efeff1", font=("Segoe UI", 10, "bold")).pack(side="left")
         self.channel_entry = tk.Entry(top_frame, bg="#26262c", fg="#efeff1", insertbackground="white",
-                                      font=("Segoe UI", 10), relief="flat", width=16)
+                                      font=("Segoe UI", 10), relief="flat", width=15)
         self.channel_entry.insert(0, self.config.get("channel", ""))
         self.channel_entry.pack(side="left", padx=(6, 10), ipady=4)
         self.channel_entry.bind("<Return>", lambda e: self.toggle_monitoring())
@@ -111,27 +114,37 @@ class TwitchLurkerMonitor:
         self.start_btn.pack(side="left", padx=(0, 6))
 
         self.test_btn = tk.Button(top_frame, text="Test Auth", bg="#26262c", fg="#efeff1",
-                                  font=("Segoe UI", 10), relief="flat", padx=10, pady=4,
+                                  font=("Segoe UI", 9), relief="flat", padx=9, pady=4,
                                   command=self.test_auth, cursor="hand2")
         self.test_btn.pack(side="left", padx=(0, 6))
 
         self.bots_btn = tk.Button(top_frame, text="Ignore Bots", bg="#26262c", fg="#efeff1",
-                                  font=("Segoe UI", 10), relief="flat", padx=10, pady=4,
+                                  font=("Segoe UI", 9), relief="flat", padx=9, pady=4,
                                   command=self.open_bot_blocker, cursor="hand2")
         self.bots_btn.pack(side="left", padx=(0, 6))
 
+        self.sound_cfg_btn = tk.Button(top_frame, text="Alert Sound", bg="#26262c", fg="#efeff1",
+                                       font=("Segoe UI", 9), relief="flat", padx=9, pady=4,
+                                       command=self.open_sound_settings, cursor="hand2")
+        self.sound_cfg_btn.pack(side="left", padx=(0, 6))
+
+        self.test_alert_btn = tk.Button(top_frame, text="Test Alert", bg="#26262c", fg="#00f593",
+                                        font=("Segoe UI", 9, "bold"), relief="flat", padx=9, pady=4,
+                                        command=self.test_vip_mod_alert, cursor="hand2")
+        self.test_alert_btn.pack(side="left", padx=(0, 6))
+
         self.export_btn = tk.Button(top_frame, text="Export CSV", bg="#26262c", fg="#efeff1",
-                                    font=("Segoe UI", 10), relief="flat", padx=10, pady=4,
+                                    font=("Segoe UI", 9), relief="flat", padx=9, pady=4,
                                     command=self.export_csv, cursor="hand2")
-        self.export_btn.pack(side="left", padx=(0, 10))
+        self.export_btn.pack(side="left", padx=(0, 8))
 
         self.sound_var = tk.BooleanVar(value=self.config.get("sound_alerts", True))
         self.popup_var = tk.BooleanVar(value=self.config.get("popup_alerts", True))
 
-        tk.Checkbutton(top_frame, text="Sound Alert", variable=self.sound_var, bg="#18181b", fg="#efeff1",
-                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=4)
-        tk.Checkbutton(top_frame, text="Popup Alert", variable=self.popup_var, bg="#18181b", fg="#efeff1",
-                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=4)
+        tk.Checkbutton(top_frame, text="Sound", variable=self.sound_var, bg="#18181b", fg="#efeff1",
+                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=3)
+        tk.Checkbutton(top_frame, text="Popup", variable=self.popup_var, bg="#18181b", fg="#efeff1",
+                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=3)
         auth_frame = tk.Frame(self.root, bg="#18181b", pady=6, padx=15)
         auth_frame.pack(fill="x")
 
@@ -188,6 +201,55 @@ class TwitchLurkerMonitor:
         self.tree.configure(yscrollcommand=scrollbar.set)
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
+
+    def open_sound_settings(self):
+        win = tk.Toplevel(self.root)
+        win.title("VIP / Mod Alert Sound")
+        win.geometry("430x200")
+        win.configure(bg="#18181b")
+        win.transient(self.root)
+        win.grab_set()
+
+        try:
+            base_path = getattr(sys, "_MEIPASS", os.path.abspath("."))
+            win.iconbitmap(os.path.join(base_path, "app_icon.ico"))
+        except Exception:
+            pass
+
+        tk.Label(win, text="VIP / Mod Join Alert Sound (.wav)", bg="#18181b", fg="#efeff1",
+                 font=("Segoe UI", 10, "bold")).pack(pady=(14, 6))
+
+        current_name = os.path.basename(self.custom_wav) if (self.custom_wav and os.path.exists(self.custom_wav)) else "Default Two-Tone Chime"
+        path_label = tk.Label(win, text=f"Current: {current_name}", bg="#26262c", fg="#00f593",
+                              font=("Segoe UI", 9), padx=10, pady=6)
+        path_label.pack(fill="x", padx=20, pady=6)
+
+        def choose_wav():
+            fp = filedialog.askopenfilename(
+                title="Select Alert Sound (.wav)",
+                filetypes=[("WAV Audio Files", "*.wav")]
+            )
+            if fp:
+                self.custom_wav = fp
+                self.save_config()
+                path_label.config(text=f"Current: {os.path.basename(fp)}")
+                self.play_alert_sound()
+
+        def reset_default():
+            self.custom_wav = ""
+            self.save_config()
+            path_label.config(text="Current: Default Two-Tone Chime")
+            self.play_alert_sound()
+
+        btn_row = tk.Frame(win, bg="#18181b", pady=12)
+        btn_row.pack()
+
+        tk.Button(btn_row, text="Browse .WAV...", bg="#9147ff", fg="white", font=("Segoe UI", 9, "bold"),
+                  relief="flat", padx=12, pady=5, command=choose_wav, cursor="hand2").pack(side="left", padx=6)
+        tk.Button(btn_row, text="Use Default Chime", bg="#26262c", fg="#efeff1", font=("Segoe UI", 9),
+                  relief="flat", padx=10, pady=5, command=reset_default, cursor="hand2").pack(side="left", padx=6)
+        tk.Button(btn_row, text="Done", bg="#26262c", fg="#efeff1", font=("Segoe UI", 9),
+                  relief="flat", padx=12, pady=5, command=win.destroy, cursor="hand2").pack(side="left", padx=6)
 
     def open_bot_blocker(self):
         win = tk.Toplevel(self.root)
@@ -334,24 +396,37 @@ class TwitchLurkerMonitor:
             return "VIP"
         return "Viewer"
 
+    def play_alert_sound(self):
+        def _play():
+            try:
+                if self.custom_wav and os.path.exists(self.custom_wav):
+                    winsound.PlaySound(self.custom_wav, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                else:
+                    winsound.Beep(880, 140)
+                    winsound.Beep(1175, 200)
+            except Exception:
+                pass
+        threading.Thread(target=_play, daemon=True).start()
+
+    def test_vip_mod_alert(self):
+        if self.sound_var.get():
+            self.play_alert_sound()
+        if self.popup_var.get():
+            ch_display = self.channel or self.channel_entry.get().strip().lower().lstrip("#") or "your_channel"
+            self.show_toast_popup("test_vip_user", "VIP", ch_display)
+
     def trigger_vip_mod_alert(self, username, badge):
         if username in self.alerted_users or badge not in ("MOD", "VIP"):
             return
         self.alerted_users.add(username)
 
         if self.sound_var.get():
-            def beep():
-                try:
-                    winsound.Beep(880, 140)
-                    winsound.Beep(1175, 200)
-                except Exception:
-                    pass
-            threading.Thread(target=beep, daemon=True).start()
+            self.play_alert_sound()
 
         if self.popup_var.get():
-            self.root.after(0, lambda: self.show_toast_popup(username, badge))
+            self.root.after(0, lambda: self.show_toast_popup(username, badge, self.channel))
 
-    def show_toast_popup(self, username, badge):
+    def show_toast_popup(self, username, badge, channel_name):
         toast = tk.Toplevel(self.root)
         toast.overrideredirect(True)
         toast.attributes("-topmost", True)
@@ -366,7 +441,7 @@ class TwitchLurkerMonitor:
 
         color = "#00f593" if badge == "MOD" else "#ff69b4"
         tk.Label(inner, text=f"{badge} JOINED CHAT!", bg="#1f1f23", fg=color, font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        tk.Label(inner, text=f"{username} just entered #{self.channel}", bg="#1f1f23", fg="#efeff1", font=("Segoe UI", 10)).pack(anchor="w")
+        tk.Label(inner, text=f"{username} just entered #{channel_name}", bg="#1f1f23", fg="#efeff1", font=("Segoe UI", 10)).pack(anchor="w")
 
         toast.after(5000, toast.destroy)
 
