@@ -14,12 +14,16 @@ import certifi
 
 CONFIG_FILE = "twitch_config.json"
 IDLE_TIMEOUT_SEC = 600  # 10 minutes without chatting -> Idle
+DEFAULT_IGNORED_BOTS = [
+    "streamelements", "nightbot", "moobot", "streamlabs",
+    "fossabot", "wizebot", "tangiabot", "streamstickers", "commanderroot"
+]
 
 class TwitchLurkerMonitor:
     def __init__(self, root):
         self.root = root
         self.root.title("Twitch Lurker Monitor Pro")
-        self.root.geometry("1060x660")
+        self.root.geometry("1080x660")
         self.root.configure(bg="#18181b")
 
         try:
@@ -39,6 +43,8 @@ class TwitchLurkerMonitor:
         self.lock = threading.Lock()
 
         self.config = self.load_config()
+        self.ignored_bots = {b.strip().lower() for b in self.config.get("ignored_bots", DEFAULT_IGNORED_BOTS) if b.strip()}
+
         self.setup_styles()
         self.build_ui()
         self.update_ui_loop()
@@ -50,7 +56,14 @@ class TwitchLurkerMonitor:
                     return json.load(f)
             except Exception:
                 pass
-        return {"channel": "", "client_id": "", "oauth_token": "", "sound_alerts": True, "popup_alerts": True}
+        return {
+            "channel": "",
+            "client_id": "",
+            "oauth_token": "",
+            "sound_alerts": True,
+            "popup_alerts": True,
+            "ignored_bots": DEFAULT_IGNORED_BOTS
+        }
 
     def save_config(self):
         data = {
@@ -58,7 +71,8 @@ class TwitchLurkerMonitor:
             "client_id": self.client_id_entry.get().strip(),
             "oauth_token": self.token_entry.get().strip().replace("oauth:", ""),
             "sound_alerts": self.sound_var.get(),
-            "popup_alerts": self.popup_var.get()
+            "popup_alerts": self.popup_var.get(),
+            "ignored_bots": sorted(self.ignored_bots)
         }
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
@@ -86,33 +100,38 @@ class TwitchLurkerMonitor:
 
         tk.Label(top_frame, text="Channel:", bg="#18181b", fg="#efeff1", font=("Segoe UI", 10, "bold")).pack(side="left")
         self.channel_entry = tk.Entry(top_frame, bg="#26262c", fg="#efeff1", insertbackground="white",
-                                      font=("Segoe UI", 10), relief="flat", width=18)
+                                      font=("Segoe UI", 10), relief="flat", width=16)
         self.channel_entry.insert(0, self.config.get("channel", ""))
-        self.channel_entry.pack(side="left", padx=(6, 12), ipady=4)
+        self.channel_entry.pack(side="left", padx=(6, 10), ipady=4)
         self.channel_entry.bind("<Return>", lambda e: self.toggle_monitoring())
 
         self.start_btn = tk.Button(top_frame, text="Start Monitoring", bg="#9147ff", fg="white",
-                                   font=("Segoe UI", 10, "bold"), relief="flat", padx=14, pady=4,
+                                   font=("Segoe UI", 10, "bold"), relief="flat", padx=12, pady=4,
                                    command=self.toggle_monitoring, cursor="hand2")
-        self.start_btn.pack(side="left", padx=(0, 8))
+        self.start_btn.pack(side="left", padx=(0, 6))
 
         self.test_btn = tk.Button(top_frame, text="Test Auth", bg="#26262c", fg="#efeff1",
                                   font=("Segoe UI", 10), relief="flat", padx=10, pady=4,
                                   command=self.test_auth, cursor="hand2")
-        self.test_btn.pack(side="left", padx=(0, 8))
+        self.test_btn.pack(side="left", padx=(0, 6))
+
+        self.bots_btn = tk.Button(top_frame, text="Ignore Bots", bg="#26262c", fg="#efeff1",
+                                  font=("Segoe UI", 10), relief="flat", padx=10, pady=4,
+                                  command=self.open_bot_blocker, cursor="hand2")
+        self.bots_btn.pack(side="left", padx=(0, 6))
 
         self.export_btn = tk.Button(top_frame, text="Export CSV", bg="#26262c", fg="#efeff1",
-                                    font=("Segoe UI", 10), relief="flat", padx=12, pady=4,
+                                    font=("Segoe UI", 10), relief="flat", padx=10, pady=4,
                                     command=self.export_csv, cursor="hand2")
-        self.export_btn.pack(side="left", padx=(0, 12))
+        self.export_btn.pack(side="left", padx=(0, 10))
 
         self.sound_var = tk.BooleanVar(value=self.config.get("sound_alerts", True))
         self.popup_var = tk.BooleanVar(value=self.config.get("popup_alerts", True))
 
-        tk.Checkbutton(top_frame, text="Sound Alert (VIP/Mod)", variable=self.sound_var, bg="#18181b", fg="#efeff1",
-                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=6)
+        tk.Checkbutton(top_frame, text="Sound Alert", variable=self.sound_var, bg="#18181b", fg="#efeff1",
+                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=4)
         tk.Checkbutton(top_frame, text="Popup Alert", variable=self.popup_var, bg="#18181b", fg="#efeff1",
-                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=6)
+                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=4)
         auth_frame = tk.Frame(self.root, bg="#18181b", pady=6, padx=15)
         auth_frame.pack(fill="x")
 
@@ -170,6 +189,81 @@ class TwitchLurkerMonitor:
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
+    def open_bot_blocker(self):
+        win = tk.Toplevel(self.root)
+        win.title("Ignored Bots / Block List")
+        win.geometry("360x420")
+        win.configure(bg="#18181b")
+        win.transient(self.root)
+        win.grab_set()
+
+        try:
+            base_path = getattr(sys, "_MEIPASS", os.path.abspath("."))
+            win.iconbitmap(os.path.join(base_path, "app_icon.ico"))
+        except Exception:
+            pass
+
+        tk.Label(win, text="Blocked Usernames (Hidden from Tracking)", bg="#18181b", fg="#efeff1",
+                 font=("Segoe UI", 10, "bold")).pack(pady=(12, 6))
+
+        entry_frame = tk.Frame(win, bg="#18181b", padx=15)
+        entry_frame.pack(fill="x", pady=4)
+
+        bot_entry = tk.Entry(entry_frame, bg="#26262c", fg="#efeff1", insertbackground="white",
+                             font=("Segoe UI", 10), relief="flat")
+        bot_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(0, 8))
+
+        list_frame = tk.Frame(win, bg="#18181b", padx=15, pady=8)
+        list_frame.pack(fill="both", expand=True)
+
+        listbox = tk.Listbox(list_frame, bg="#1f1f23", fg="#efeff1", selectbackground="#9147ff",
+                             font=("Segoe UI", 10), relief="flat", borderwidth=0)
+        listbox.pack(side="left", fill="both", expand=True)
+
+        sb = ttk.Scrollbar(list_frame, orient="vertical", command=listbox.yview)
+        listbox.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+
+        def refresh_listbox():
+            listbox.delete(0, tk.END)
+            for b in sorted(self.ignored_bots):
+                listbox.insert(tk.END, b)
+
+        def add_bot(event=None):
+            name = bot_entry.get().strip().lower().lstrip("@")
+            if not name:
+                return
+            self.ignored_bots.add(name)
+            with self.lock:
+                self.users.pop(name, None)
+            self.save_config()
+            bot_entry.delete(0, tk.END)
+            refresh_listbox()
+
+        def remove_selected():
+            sel = listbox.curselection()
+            if not sel:
+                return
+            for idx in reversed(sel):
+                name = listbox.get(idx)
+                self.ignored_bots.discard(name)
+            self.save_config()
+            refresh_listbox()
+
+        bot_entry.bind("<Return>", add_bot)
+        tk.Button(entry_frame, text="Add", bg="#9147ff", fg="white", font=("Segoe UI", 9, "bold"),
+                  relief="flat", padx=12, pady=3, command=add_bot, cursor="hand2").pack(side="right")
+
+        btn_frame = tk.Frame(win, bg="#18181b", padx=15, pady=10)
+        btn_frame.pack(fill="x")
+
+        tk.Button(btn_frame, text="Remove Selected", bg="#eb0400", fg="white", font=("Segoe UI", 9, "bold"),
+                  relief="flat", padx=10, pady=4, command=remove_selected, cursor="hand2").pack(side="left")
+        tk.Button(btn_frame, text="Done", bg="#26262c", fg="#efeff1", font=("Segoe UI", 9),
+                  relief="flat", padx=14, pady=4, command=win.destroy, cursor="hand2").pack(side="right")
+
+        refresh_listbox()
+
     def set_status(self, text, color="#00f593"):
         self.root.after(0, lambda: self.status_label.config(text=text, fg=color))
 
@@ -191,7 +285,6 @@ class TwitchLurkerMonitor:
             return resp.json(), None
         except Exception as e:
             return None, str(e)
-
     def test_auth(self):
         ch = self.channel_entry.get().strip().lower().lstrip("#")
         if not ch:
@@ -231,6 +324,7 @@ class TwitchLurkerMonitor:
             self.vips = {v["user_login"].lower() for v in vips_res["data"]}
 
         return None
+
     def get_badge(self, username):
         if username == self.channel:
             return "Streamer"
@@ -332,7 +426,7 @@ class TwitchLurkerMonitor:
         threading.Thread(target=self.api_poller, daemon=True).start()
 
     def record_join(self, username):
-        if not username or username.startswith("justinfan"):
+        if not username or username.startswith("justinfan") or username in self.ignored_bots:
             return
         badge = self.get_badge(username)
         now = time.time()
@@ -360,7 +454,7 @@ class TwitchLurkerMonitor:
         self.trigger_vip_mod_alert(username, badge)
 
     def record_part(self, username):
-        if not username:
+        if not username or username in self.ignored_bots:
             return
         now = time.time()
         now_str = self.now_12hr()
@@ -371,6 +465,8 @@ class TwitchLurkerMonitor:
                 self.users[username]["last_left"] = now_str
 
     def record_message(self, username):
+        if not username or username in self.ignored_bots:
+            return
         self.record_join(username)
         now = time.time()
         with self.lock:
@@ -476,7 +572,9 @@ class TwitchLurkerMonitor:
                     if not res or "data" not in res:
                         break
                     for item in res["data"]:
-                        current_set.add(item["user_login"].lower())
+                        login = item["user_login"].lower()
+                        if login not in self.ignored_bots:
+                            current_set.add(login)
                     cursor = res.get("pagination", {}).get("cursor")
                     if not cursor:
                         break
@@ -528,6 +626,8 @@ class TwitchLurkerMonitor:
             idle_count = 0
 
             for u in self.users.values():
+                if u["username"] in self.ignored_bots:
+                    continue
                 total_sec = u["accumulated"] + (now - u["last_join_ts"] if u["present"] else 0)
                 activity = self.get_activity(u, now)
                 status_text = self.get_status_text(u)
@@ -556,7 +656,7 @@ class TwitchLurkerMonitor:
                     total_sec
                 ))
 
-        snapshot.sort(key=lambda x: (x[2] in ("In Chat", "Returned"), x[1] in ("Streamer", "MOD", "VIP"), x[8]), reverse=True)
+        snapshot.sort(key=lambda x: (x in ("In Chat", "Returned"), x in ("Streamer", "MOD", "VIP"), x), reverse=True)
 
         selected = self.tree.selection()
         selected_user = None
@@ -606,6 +706,8 @@ class TwitchLurkerMonitor:
             writer = csv.writer(f)
             writer.writerow(["Username", "Badge", "Status", "First Joined", "Last Left", "Time in Chat", "Messages", "Activity"])
             for u in self.users.values():
+                if u["username"] in self.ignored_bots:
+                    continue
                 total_sec = u["accumulated"] + (now - u["last_join_ts"] if u["present"] else 0)
                 writer.writerow([
                     u["username"],
