@@ -7,6 +7,7 @@ import datetime
 import csv
 import urllib.request
 import urllib.parse
+import urllib.error
 import json
 import os
 import winsound
@@ -73,7 +74,6 @@ class TwitchLurkerMonitor:
         style.map("Treeview", background=[("selected", "#9147ff")])
 
     def build_ui(self):
-        # Row 1: Channel & Controls
         top_frame = tk.Frame(self.root, bg="#18181b", pady=10, padx=15)
         top_frame.pack(fill="x")
 
@@ -101,7 +101,6 @@ class TwitchLurkerMonitor:
         tk.Checkbutton(top_frame, text="Popup Alert", variable=self.popup_var, bg="#18181b", fg="#efeff1",
                        selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=6)
 
-        # Row 2: Twitch Auth Credentials
         auth_frame = tk.Frame(self.root, bg="#18181b", pady=6, padx=15)
         auth_frame.pack(fill="x")
 
@@ -123,7 +122,6 @@ class TwitchLurkerMonitor:
                                      insertbackground="white", font=("Segoe UI", 9), relief="flat", width=16)
         self.search_entry.pack(side="right", ipady=3)
 
-        # Row 3: Status & Live Counters
         stats_frame = tk.Frame(self.root, bg="#0e0e10", pady=8, padx=15)
         stats_frame.pack(fill="x", pady=(6, 0))
 
@@ -134,7 +132,6 @@ class TwitchLurkerMonitor:
                                      bg="#0e0e10", fg="#efeff1", font=("Segoe UI", 9))
         self.counts_label.pack(side="right")
 
-        # Main Table
         table_frame = tk.Frame(self.root, bg="#18181b", padx=15, pady=10)
         table_frame.pack(fill="both", expand=True)
 
@@ -160,11 +157,14 @@ class TwitchLurkerMonitor:
         self.tree.configure(yscrollcommand=scrollbar.set)
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
+    def set_status(self, text, color="#00f593"):
+        self.root.after(0, lambda: self.status_label.config(text=text, fg=color))
+
     def helix_request(self, endpoint, params=None):
         client_id = self.client_id_entry.get().strip()
         token = self.token_entry.get().strip().replace("oauth:", "")
         if not client_id or not token:
-            return None
+            return None, "Missing Client ID or Token"
 
         url = f"https://twitch.tv{endpoint}"
         if params:
@@ -176,23 +176,29 @@ class TwitchLurkerMonitor:
         })
         try:
             with urllib.request.urlopen(req, timeout=8) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except Exception:
-            return None
+                return json.loads(resp.read().decode("utf-8")), None
+        except urllib.error.HTTPError as e:
+            return None, f"Twitch API HTTP {e.code}"
+        except Exception as e:
+            return None, str(e)
 
     def fetch_channel_roles(self):
-        user_data = self.helix_request("users", {"login": self.channel})
-        if not user_data or not user_data.get("data"):
-            return
-        self.broadcaster_id = user_data["data"]["id"]
+        user_res, err = self.helix_request("users", {"login": self.channel})
+        if err or not user_res or not user_res.get("data"):
+            return err or "Channel not found"
 
-        mods_data = self.helix_request("moderation/mods", {"broadcaster_id": self.broadcaster_id, "first": 100})
-        if mods_data and "data" in mods_data:
-            self.mods = {m["user_login"].lower() for m in mods_data["data"]}
+        first_user = next(iter(user_res["data"]))
+        self.broadcaster_id = first_user["id"]
 
-        vips_data = self.helix_request("channels/vips", {"broadcaster_id": self.broadcaster_id, "first": 100})
-        if vips_data and "data" in vips_data:
-            self.vips = {v["user_login"].lower() for v in vips_data["data"]}
+        mods_res, _ = self.helix_request("moderation/mods", {"broadcaster_id": self.broadcaster_id, "first": 100})
+        if mods_res and "data" in mods_res:
+            self.mods = {m["user_login"].lower() for m in mods_res["data"]}
+
+        vips_res, _ = self.helix_request("channels/vips", {"broadcaster_id": self.broadcaster_id, "first": 100})
+        if vips_res and "data" in vips_res:
+            self.vips = {v["user_login"].lower() for v in vips_res["data"]}
+
+        return None
 
     def get_badge(self, username):
         if username == self.channel:
@@ -247,12 +253,13 @@ class TwitchLurkerMonitor:
                 return
             self.save_config()
             self.channel = ch
+            self.broadcaster_id = ""
             self.users.clear()
             self.alerted_users.clear()
             self.running = True
             self.start_btn.config(text="Stop Monitoring", bg="#eb0400")
             self.channel_entry.config(state="disabled")
-            self.status_label.config(text=f"Status: Connecting to #{self.channel}...", fg="#00f593")
+            self.set_status(f"Status: Connecting to #{self.channel}...", "#00f593")
 
             threading.Thread(target=self.startup_worker, daemon=True).start()
         else:
@@ -272,12 +279,15 @@ class TwitchLurkerMonitor:
                         u["last_left"] = now_str
             self.start_btn.config(text="Start Monitoring", bg="#9147ff")
             self.channel_entry.config(state="normal")
-            self.status_label.config(text="Status: Stopped", fg="#adadb8")
+            self.set_status("Status: Stopped", "#adadb8")
 
     def startup_worker(self):
-        self.fetch_channel_roles()
-        mode = "Helix Auth + IRC" if self.broadcaster_id else "Public IRC Mode"
-        self.root.after(0, lambda: self.status_label.config(text=f"Status: Connected to #{self.channel} ({mode})", fg="#00f593"))
+        err = self.fetch_channel_roles()
+        if self.broadcaster_id:
+            self.set_status(f"Status: Connected to #{self.channel} (Helix API Active)", "#00f593")
+        else:
+            self.set_status(f"Status: Connected via IRC Only ({err})", "#ffaa00")
+
         threading.Thread(target=self.irc_worker, daemon=True).start()
         threading.Thread(target=self.api_poller, daemon=True).start()
     def record_join(self, username):
@@ -364,22 +374,23 @@ class TwitchLurkerMonitor:
 
         if line.startswith("@"):
             tags_part, line = line.split(" ", 1)
-            if "moderator=1" in tags_part and "!" in line:
-                u = line.split("!")[0][1:].lower()
-                self.mods.add(u)
-            if "vip/1" in tags_part and "!" in line:
-                u = line.split("!")[0][1:].lower()
-                self.vips.add(u)
+            if "!" in line:
+                bang_left = line.split("!", 1)[0]
+                u = bang_left.lstrip(":").lower()
+                if "moderator=1" in tags_part:
+                    self.mods.add(u)
+                if "vip/1" in tags_part:
+                    self.vips.add(u)
 
         parts = line.split(" ")
         if len(parts) < 3:
             return
 
-        prefix = parts
-        command = parts
+        prefix = parts[0]
+        command = parts[1]
 
         if "!" in prefix:
-            username = prefix[1:].split("!").lower()
+            username = prefix.lstrip(":").split("!", 1)[0].lower()
             if command == "JOIN":
                 self.record_join(username)
             elif command == "PART":
@@ -401,7 +412,10 @@ class TwitchLurkerMonitor:
                     params = {"broadcaster_id": self.broadcaster_id, "moderator_id": self.broadcaster_id, "first": 1000}
                     if cursor:
                         params["after"] = cursor
-                    res = self.helix_request("chat/chatters", params)
+                    res, err = self.helix_request("chat/chatters", params)
+                    if err:
+                        self.set_status(f"Status: Chatter Poll Error ({err})", "#ffaa00")
+                        break
                     if not res or "data" not in res:
                         break
                     for item in res["data"]:
@@ -419,7 +433,7 @@ class TwitchLurkerMonitor:
                     if user not in current_set:
                         self.record_part(user)
 
-            for _ in range(20):
+            for _ in range(15):
                 if not self.running:
                     break
                 time.sleep(1)
@@ -466,15 +480,15 @@ class TwitchLurkerMonitor:
                     total_sec
                 ))
 
-        snapshot.sort(key=lambda x: (x == "In Chat", x in ("Streamer", "MOD", "VIP"), x), reverse=True)
+        snapshot.sort(key=lambda x: (x[2] == "In Chat", x[1] in ("Streamer", "MOD", "VIP"), x[8]), reverse=True)
 
         selected = self.tree.selection()
-        selected_user = self.tree.item(selected)["values"] if selected else None
+        selected_user = self.tree.item(selected[0])["values"][0] if selected else None
 
         self.tree.delete(*self.tree.get_children())
         for row in snapshot:
             item_id = self.tree.insert("", "end", values=row[:8])
-            if selected_user and row == selected_user:
+            if selected_user and row[0] == selected_user:
                 self.tree.selection_set(item_id)
 
         self.counts_label.config(
@@ -486,7 +500,7 @@ class TwitchLurkerMonitor:
     def sort_column(self, col, reverse):
         items = [(self.tree.set(k, col), k) for k in self.tree.get_children("")]
         if col == "messages":
-            items.sort(key=lambda t: int(t), reverse=reverse)
+            items.sort(key=lambda t: int(t[0]), reverse=reverse)
         else:
             items.sort(reverse=reverse)
         for index, (_, k) in enumerate(items):
