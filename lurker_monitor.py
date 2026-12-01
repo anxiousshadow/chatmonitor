@@ -5,13 +5,12 @@ import threading
 import time
 import datetime
 import csv
-import urllib.request
-import urllib.parse
-import urllib.error
 import json
 import os
 import sys
 import winsound
+import requests
+import certifi
 
 CONFIG_FILE = "twitch_config.json"
 
@@ -42,7 +41,6 @@ class TwitchLurkerMonitor:
         self.setup_styles()
         self.build_ui()
         self.update_ui_loop()
-
 
     def load_config(self):
         if os.path.exists(CONFIG_FILE):
@@ -176,18 +174,15 @@ class TwitchLurkerMonitor:
             return None, "No Auth"
 
         url = f"https://twitch.tv{endpoint}"
-        if params:
-            url += "?" + urllib.parse.urlencode(params)
-
-        req = urllib.request.Request(url, headers={
+        headers = {
             "Client-ID": client_id,
             "Authorization": f"Bearer {token}"
-        })
+        }
         try:
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                return json.loads(resp.read().decode("utf-8")), None
-        except urllib.error.HTTPError as e:
-            return None, f"HTTP {e.code}"
+            resp = requests.get(url, headers=headers, params=params, timeout=10, verify=certifi.where())
+            if resp.status_code != 200:
+                return None, f"HTTP {resp.status_code}"
+            return resp.json(), None
         except Exception as e:
             return None, str(e)
 
@@ -418,6 +413,16 @@ class TwitchLurkerMonitor:
 
     def api_poller(self):
         while self.running:
+            if not self.broadcaster_id:
+                client_id = self.client_id_entry.get().strip()
+                token = self.token_entry.get().strip()
+                if client_id and token:
+                    err = self.fetch_channel_roles()
+                    if self.broadcaster_id:
+                        self.set_status(f"Status: Connected to #{self.channel} (Helix API + IRC Active)", "#00f593")
+                    else:
+                        self.set_status(f"Status: Retrying Helix API ({err})...", "#ffaa00")
+
             current_set = set()
             if self.broadcaster_id:
                 cursor = None
