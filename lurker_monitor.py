@@ -153,8 +153,8 @@ class TwitchLurkerMonitor:
             "username": ("Username", 160),
             "badge": ("Badge", 90),
             "status": ("Status", 85),
-            "joined": ("First Joined", 105),
-            "left": ("Last Left", 105),
+            "joined": ("First Joined", 115),
+            "left": ("Last Left", 115),
             "duration": ("Time in Chat", 115),
             "messages": ("Messages", 85),
             "role": ("Activity", 95)
@@ -275,6 +275,10 @@ class TwitchLurkerMonitor:
 
         toast.after(5000, toast.destroy)
 
+    @staticmethod
+    def now_12hr():
+        return datetime.datetime.now().strftime("%I:%M:%S %p").lstrip("0")
+
     def toggle_monitoring(self):
         if not self.running:
             ch = self.channel_entry.get().strip().lower().lstrip("#")
@@ -300,7 +304,7 @@ class TwitchLurkerMonitor:
                 except Exception:
                     pass
             now = time.time()
-            now_str = datetime.datetime.now().strftime("%H:%M:%S")
+            now_str = self.now_12hr()
             with self.lock:
                 for u in self.users.values():
                     if u["present"]:
@@ -331,7 +335,7 @@ class TwitchLurkerMonitor:
             return
         badge = self.get_badge(username)
         now = time.time()
-        now_str = datetime.datetime.now().strftime("%H:%M:%S")
+        now_str = self.now_12hr()
         with self.lock:
             if username not in self.users:
                 self.users[username] = {
@@ -356,7 +360,7 @@ class TwitchLurkerMonitor:
         if not username:
             return
         now = time.time()
-        now_str = datetime.datetime.now().strftime("%H:%M:%S")
+        now_str = self.now_12hr()
         with self.lock:
             if username in self.users and self.users[username]["present"]:
                 self.users[username]["accumulated"] += now - self.users[username]["last_join_ts"]
@@ -369,6 +373,7 @@ class TwitchLurkerMonitor:
             if username in self.users:
                 self.users[username]["messages"] += 1
     def irc_worker(self):
+        use_auth = True
         while self.running:
             try:
                 self.sock = socket.socket()
@@ -377,7 +382,7 @@ class TwitchLurkerMonitor:
                 self.sock.send(b"CAP REQ :twitch.tv/membership twitch.tv/tags\r\n")
 
                 token = self.token_entry.get().strip().replace("oauth:", "")
-                if token:
+                if token and use_auth:
                     self.sock.send(f"PASS oauth:{token}\r\n".encode())
                     self.sock.send(f"NICK {self.channel}\r\n".encode())
                 else:
@@ -392,6 +397,9 @@ class TwitchLurkerMonitor:
                         data = self.sock.recv(4096).decode("utf-8", errors="ignore")
                         if not data:
                             break
+                        if "Login authentication failed" in data:
+                            use_auth = False
+                            break
                         buffer += data
                         while "\r\n" in buffer:
                             line, _, buffer = buffer.partition("\r\n")
@@ -400,7 +408,7 @@ class TwitchLurkerMonitor:
                         continue
             except Exception:
                 if self.running:
-                    time.sleep(3)
+                    time.sleep(2)
 
     def parse_irc_line(self, line):
         if line.startswith("PING"):
@@ -417,12 +425,10 @@ class TwitchLurkerMonitor:
                 if "vip/1" in tags_part:
                     self.vips.add(u)
 
-        parts = line.split(" ", 3)
-        if len(parts) < 3:
+        prefix, sep, rest = line.partition(" ")
+        if not sep:
             return
-
-        prefix = parts[0]
-        command = parts[1]
+        command, _, _ = rest.partition(" ")
 
         if "!" in prefix:
             bang_left, _, _ = prefix.partition("!")
@@ -526,7 +532,7 @@ class TwitchLurkerMonitor:
                     total_sec
                 ))
 
-        snapshot.sort(key=lambda x: (x[2] == "In Chat", x[1] in ("Streamer", "MOD", "VIP"), x[8]), reverse=True)
+        snapshot.sort(key=lambda x: (x == "In Chat", x in ("Streamer", "MOD", "VIP"), x), reverse=True)
 
         selected = self.tree.selection()
         selected_user = None
