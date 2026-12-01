@@ -13,12 +13,13 @@ import requests
 import certifi
 
 CONFIG_FILE = "twitch_config.json"
+IDLE_TIMEOUT_SEC = 600  # 10 minutes without chatting -> Idle
 
 class TwitchLurkerMonitor:
     def __init__(self, root):
         self.root = root
         self.root.title("Twitch Lurker Monitor Pro")
-        self.root.geometry("1040x660")
+        self.root.geometry("1060x660")
         self.root.configure(bg="#18181b")
 
         try:
@@ -139,7 +140,7 @@ class TwitchLurkerMonitor:
         self.status_label = tk.Label(stats_frame, text="Status: Idle", bg="#0e0e10", fg="#adadb8", font=("Segoe UI", 9, "bold"))
         self.status_label.pack(side="left")
 
-        self.counts_label = tk.Label(stats_frame, text="Active: 0  |  Lurkers: 0  |  Chatters: 0  |  Total Tracked: 0",
+        self.counts_label = tk.Label(stats_frame, text="Active: 0  |  Lurkers: 0  |  Chatters: 0  |  Idle: 0  |  Total Tracked: 0",
                                      bg="#0e0e10", fg="#efeff1", font=("Segoe UI", 9))
         self.counts_label.pack(side="right")
 
@@ -152,7 +153,7 @@ class TwitchLurkerMonitor:
         headers = {
             "username": ("Username", 160),
             "badge": ("Badge", 90),
-            "status": ("Status", 85),
+            "status": ("Status", 95),
             "joined": ("First Joined", 115),
             "left": ("Last Left", 115),
             "duration": ("Time in Chat", 115),
@@ -342,16 +343,18 @@ class TwitchLurkerMonitor:
                     "username": username,
                     "badge": badge,
                     "present": True,
+                    "returned": False,
                     "first_joined": now_str,
                     "last_left": "-",
                     "last_join_ts": now,
+                    "last_msg_ts": 0.0,
                     "accumulated": 0.0,
                     "messages": 0
                 }
             elif not self.users[username]["present"]:
                 self.users[username]["present"] = True
+                self.users[username]["returned"] = True
                 self.users[username]["last_join_ts"] = now
-                self.users[username]["last_left"] = "-"
             self.users[username]["badge"] = badge
 
         self.trigger_vip_mod_alert(username, badge)
@@ -369,9 +372,11 @@ class TwitchLurkerMonitor:
 
     def record_message(self, username):
         self.record_join(username)
+        now = time.time()
         with self.lock:
             if username in self.users:
                 self.users[username]["messages"] += 1
+                self.users[username]["last_msg_ts"] = now
     def irc_worker(self):
         use_auth = True
         while self.running:
@@ -497,6 +502,20 @@ class TwitchLurkerMonitor:
         m, s = divmod(rem, 60)
         return f"{h:02d}:{m:02d}:{s:02d}"
 
+    @staticmethod
+    def get_activity(u, now):
+        if u["messages"] == 0:
+            return "Lurker"
+        if (now - u["last_msg_ts"]) >= IDLE_TIMEOUT_SEC:
+            return "Idle"
+        return "Chatter"
+
+    @staticmethod
+    def get_status_text(u):
+        if not u["present"]:
+            return "Left"
+        return "Returned" if u.get("returned") else "In Chat"
+
     def update_ui_loop(self):
         query = self.search_var.get().strip().lower()
         now = time.time()
@@ -506,33 +525,38 @@ class TwitchLurkerMonitor:
             active_count = 0
             lurker_count = 0
             chatter_count = 0
+            idle_count = 0
 
             for u in self.users.values():
                 total_sec = u["accumulated"] + (now - u["last_join_ts"] if u["present"] else 0)
-                is_lurker = u["messages"] == 0
+                activity = self.get_activity(u, now)
+                status_text = self.get_status_text(u)
+
                 if u["present"]:
                     active_count += 1
-                    if is_lurker:
+                    if activity == "Lurker":
                         lurker_count += 1
+                    elif activity == "Idle":
+                        idle_count += 1
                     else:
                         chatter_count += 1
 
-                if query and query not in u["username"] and query not in u["badge"].lower():
+                if query and query not in u["username"] and query not in u["badge"].lower() and query not in activity.lower() and query not in status_text.lower():
                     continue
 
                 snapshot.append((
                     u["username"],
                     u["badge"],
-                    "In Chat" if u["present"] else "Left",
+                    status_text,
                     u["first_joined"],
                     u["last_left"],
                     self.format_duration(total_sec),
                     u["messages"],
-                    "Lurker" if is_lurker else "Chatter",
+                    activity,
                     total_sec
                 ))
 
-        snapshot.sort(key=lambda x: (x == "In Chat", x in ("Streamer", "MOD", "VIP"), x), reverse=True)
+        snapshot.sort(key=lambda x: (x[2] in ("In Chat", "Returned"), x[1] in ("Streamer", "MOD", "VIP"), x[8]), reverse=True)
 
         selected = self.tree.selection()
         selected_user = None
@@ -550,7 +574,7 @@ class TwitchLurkerMonitor:
                 self.tree.selection_set(item_id)
 
         self.counts_label.config(
-            text=f"Active: {active_count}  |  Lurkers: {lurker_count}  |  Chatters: {chatter_count}  |  Total Tracked: {len(self.users)}"
+            text=f"Active: {active_count}  |  Lurkers: {lurker_count}  |  Chatters: {chatter_count}  |  Idle: {idle_count}  |  Total Tracked: {len(self.users)}"
         )
 
         self.root.after(1000, self.update_ui_loop)
@@ -586,12 +610,12 @@ class TwitchLurkerMonitor:
                 writer.writerow([
                     u["username"],
                     u["badge"],
-                    "In Chat" if u["present"] else "Left",
+                    self.get_status_text(u),
                     u["first_joined"],
                     u["last_left"],
                     self.format_duration(total_sec),
                     u["messages"],
-                    "Lurker" if u["messages"] == 0 else "Chatter"
+                    self.get_activity(u, now)
                 ])
         messagebox.showinfo("Exported", "Session data saved successfully!")
 
