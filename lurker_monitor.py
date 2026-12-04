@@ -23,7 +23,7 @@ class TwitchLurkerMonitor:
     def __init__(self, root):
         self.root = root
         self.root.title("Twitch Lurker Monitor Pro")
-        self.root.geometry("1120x660")
+        self.root.geometry("1160x660")
         self.root.configure(bg="#18181b")
 
         try:
@@ -39,6 +39,8 @@ class TwitchLurkerMonitor:
         self.users = {}
         self.vips = set()
         self.mods = set()
+        self.followers = set()
+        self.followers_loaded = False
         self.alerted_users = set()
         self.lock = threading.Lock()
 
@@ -172,25 +174,28 @@ class TwitchLurkerMonitor:
         self.status_label = tk.Label(stats_frame, text="Status: Idle", bg="#0e0e10", fg="#adadb8", font=("Segoe UI", 9, "bold"))
         self.status_label.pack(side="left")
 
-        self.counts_label = tk.Label(stats_frame, text="Active: 0  |  Lurkers: 0  |  Chatters: 0  |  Idle: 0  |  Total Tracked: 0",
+        self.counts_label = tk.Label(stats_frame, text="Active: 0  |  Lurkers: 0  |  Chatters: 0  |  Idle: 0  |  Non-Followers: 0  |  Total: 0",
                                      bg="#0e0e10", fg="#efeff1", font=("Segoe UI", 9))
         self.counts_label.pack(side="right")
 
         table_frame = tk.Frame(self.root, bg="#18181b", padx=15, pady=10)
         table_frame.pack(fill="both", expand=True)
 
-        columns = ("username", "badge", "status", "joined", "left", "duration", "messages", "role")
+        columns = ("username", "badge", "following", "status", "joined", "left", "duration", "messages", "role")
         self.tree = ttk.Treeview(table_frame, columns=columns, show="headings")
 
+        self.tree.tag_configure("non_follower", background="#3b1d24", foreground="#ffb3ba")
+
         headers = {
-            "username": ("Username", 160),
-            "badge": ("Badge", 90),
-            "status": ("Status", 95),
-            "joined": ("First Joined", 115),
-            "left": ("Last Left", 115),
-            "duration": ("Time in Chat", 115),
-            "messages": ("Messages", 85),
-            "role": ("Activity", 95)
+            "username": ("Username", 155),
+            "badge": ("Badge", 85),
+            "following": ("Following", 85),
+            "status": ("Status", 90),
+            "joined": ("First Joined", 110),
+            "left": ("Last Left", 110),
+            "duration": ("Time in Chat", 110),
+            "messages": ("Messages", 80),
+            "role": ("Activity", 90)
         }
 
         for col, (text, width) in headers.items():
@@ -201,7 +206,6 @@ class TwitchLurkerMonitor:
         self.tree.configure(yscrollcommand=scrollbar.set)
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
-
     def open_sound_settings(self):
         win = tk.Toplevel(self.root)
         win.title("VIP / Mod Alert Sound")
@@ -325,7 +329,6 @@ class TwitchLurkerMonitor:
                   relief="flat", padx=14, pady=4, command=win.destroy, cursor="hand2").pack(side="right")
 
         refresh_listbox()
-
     def set_status(self, text, color="#00f593"):
         self.root.after(0, lambda: self.status_label.config(text=text, fg=color))
 
@@ -347,6 +350,7 @@ class TwitchLurkerMonitor:
             return resp.json(), None
         except Exception as e:
             return None, str(e)
+
     def test_auth(self):
         ch = self.channel_entry.get().strip().lower().lstrip("#")
         if not ch:
@@ -369,6 +373,26 @@ class TwitchLurkerMonitor:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def fetch_followers(self):
+        if not self.broadcaster_id:
+            return
+        new_followers = set()
+        cursor = None
+        while self.running:
+            params = {"broadcaster_id": self.broadcaster_id, "first": 100}
+            if cursor:
+                params["after"] = cursor
+            res, err = self.helix_request("channels/followers", params)
+            if err or not res or "data" not in res:
+                return
+            for item in res["data"]:
+                new_followers.add(item["user_login"].lower())
+            cursor = res.get("pagination", {}).get("cursor")
+            if not cursor:
+                break
+        self.followers = new_followers
+        self.followers_loaded = True
+
     def fetch_channel_roles(self):
         user_res, err = self.helix_request("users", {"login": self.channel})
         if err or not user_res or not user_res.get("data"):
@@ -385,6 +409,7 @@ class TwitchLurkerMonitor:
         if vips_res and "data" in vips_res:
             self.vips = {v["user_login"].lower() for v in vips_res["data"]}
 
+        self.fetch_followers()
         return None
 
     def get_badge(self, username):
@@ -395,6 +420,18 @@ class TwitchLurkerMonitor:
         if username in self.vips:
             return "VIP"
         return "Viewer"
+
+    def is_non_follower(self, username):
+        if not self.followers_loaded or username == self.channel:
+            return False
+        return username not in self.followers
+
+    def get_following_text(self, username):
+        if username == self.channel:
+            return "Streamer"
+        if not self.followers_loaded:
+            return "-"
+        return "Yes" if username in self.followers else "No"
 
     def play_alert_sound(self):
         def _play():
@@ -444,7 +481,6 @@ class TwitchLurkerMonitor:
         tk.Label(inner, text=f"{username} just entered #{channel_name}", bg="#1f1f23", fg="#efeff1", font=("Segoe UI", 10)).pack(anchor="w")
 
         toast.after(5000, toast.destroy)
-
     @staticmethod
     def now_12hr():
         return datetime.datetime.now().strftime("%I:%M:%S %p").lstrip("0")
@@ -458,6 +494,8 @@ class TwitchLurkerMonitor:
             self.save_config()
             self.channel = ch
             self.broadcaster_id = ""
+            self.followers.clear()
+            self.followers_loaded = False
             self.users.clear()
             self.alerted_users.clear()
             self.running = True
@@ -548,6 +586,7 @@ class TwitchLurkerMonitor:
             if username in self.users:
                 self.users[username]["messages"] += 1
                 self.users[username]["last_msg_ts"] = now
+
     def irc_worker(self):
         use_auth = True
         while self.running:
@@ -585,7 +624,6 @@ class TwitchLurkerMonitor:
             except Exception:
                 if self.running:
                     time.sleep(2)
-
     def parse_irc_line(self, line):
         if line.startswith("PING"):
             self.sock.send(b"PONG :tmi.twitch.tv\r\n")
@@ -622,6 +660,7 @@ class TwitchLurkerMonitor:
                     self.record_join(name.lower())
 
     def api_poller(self):
+        poll_count = 0
         while self.running:
             if not self.broadcaster_id:
                 client_id = self.client_id_entry.get().strip()
@@ -632,6 +671,10 @@ class TwitchLurkerMonitor:
                         self.set_status(f"Status: Connected to #{self.channel} (Helix API + IRC Active)", "#00f593")
                     else:
                         self.set_status(f"Status: Retrying Helix API ({err})...", "#ffaa00")
+
+            if self.broadcaster_id and poll_count % 4 == 0:
+                self.fetch_followers()
+            poll_count += 1
 
             current_set = set()
             if self.broadcaster_id:
@@ -699,6 +742,7 @@ class TwitchLurkerMonitor:
             lurker_count = 0
             chatter_count = 0
             idle_count = 0
+            non_follower_count = 0
 
             for u in self.users.values():
                 if u["username"] in self.ignored_bots:
@@ -706,6 +750,8 @@ class TwitchLurkerMonitor:
                 total_sec = u["accumulated"] + (now - u["last_join_ts"] if u["present"] else 0)
                 activity = self.get_activity(u, now)
                 status_text = self.get_status_text(u)
+                following_text = self.get_following_text(u["username"])
+                non_fol = self.is_non_follower(u["username"])
 
                 if u["present"]:
                     active_count += 1
@@ -715,23 +761,28 @@ class TwitchLurkerMonitor:
                         idle_count += 1
                     else:
                         chatter_count += 1
+                    if non_fol:
+                        non_follower_count += 1
 
-                if query and query not in u["username"] and query not in u["badge"].lower() and query not in activity.lower() and query not in status_text.lower():
+                search_blob = f"{u['username']} {u['badge']} {following_text} {status_text} {activity}".lower()
+                if query and query not in search_blob:
                     continue
 
                 snapshot.append((
                     u["username"],
                     u["badge"],
+                    following_text,
                     status_text,
                     u["first_joined"],
                     u["last_left"],
                     self.format_duration(total_sec),
                     u["messages"],
                     activity,
-                    total_sec
+                    total_sec,
+                    non_fol
                 ))
 
-        snapshot.sort(key=lambda x: (x in ("In Chat", "Returned"), x in ("Streamer", "MOD", "VIP"), x), reverse=True)
+        snapshot.sort(key=lambda x: (x[3] in ("In Chat", "Returned"), x[1] in ("Streamer", "MOD", "VIP"), x[9]), reverse=True)
 
         selected = self.tree.selection()
         selected_user = None
@@ -743,13 +794,14 @@ class TwitchLurkerMonitor:
 
         self.tree.delete(*self.tree.get_children())
         for row in snapshot:
-            u_name, badge, status, joined, left, dur, msgs, role, _ = row
-            item_id = self.tree.insert("", "end", values=(u_name, badge, status, joined, left, dur, msgs, role))
+            u_name, badge, fol_txt, status, joined, left, dur, msgs, role, _, non_fol = row
+            row_tags = ("non_follower",) if non_fol else ()
+            item_id = self.tree.insert("", "end", values=(u_name, badge, fol_txt, status, joined, left, dur, msgs, role), tags=row_tags)
             if selected_user and u_name == selected_user:
                 self.tree.selection_set(item_id)
 
         self.counts_label.config(
-            text=f"Active: {active_count}  |  Lurkers: {lurker_count}  |  Chatters: {chatter_count}  |  Idle: {idle_count}  |  Total Tracked: {len(self.users)}"
+            text=f"Active: {active_count}  |  Lurkers: {lurker_count}  |  Chatters: {chatter_count}  |  Idle: {idle_count}  |  Non-Followers: {non_follower_count}  |  Total: {len(self.users)}"
         )
 
         self.root.after(1000, self.update_ui_loop)
@@ -779,7 +831,7 @@ class TwitchLurkerMonitor:
         now = time.time()
         with self.lock, open(file_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
-            writer.writerow(["Username", "Badge", "Status", "First Joined", "Last Left", "Time in Chat", "Messages", "Activity"])
+            writer.writerow(["Username", "Badge", "Following", "Status", "First Joined", "Last Left", "Time in Chat", "Messages", "Activity"])
             for u in self.users.values():
                 if u["username"] in self.ignored_bots:
                     continue
@@ -787,6 +839,7 @@ class TwitchLurkerMonitor:
                 writer.writerow([
                     u["username"],
                     u["badge"],
+                    self.get_following_text(u["username"]),
                     self.get_status_text(u),
                     u["first_joined"],
                     u["last_left"],
