@@ -23,7 +23,7 @@ class TwitchLurkerMonitor:
     def __init__(self, root):
         self.root = root
         self.root.title("Twitch Lurker Monitor Pro")
-        self.root.geometry("1160x660")
+        self.root.geometry("1220x660")
         self.root.configure(bg="#18181b")
 
         try:
@@ -42,11 +42,13 @@ class TwitchLurkerMonitor:
         self.followers = set()
         self.followers_loaded = False
         self.alerted_users = set()
+        self.alerted_non_followers = set()
         self.lock = threading.Lock()
 
         self.config = self.load_config()
         self.ignored_bots = {b.strip().lower() for b in self.config.get("ignored_bots", DEFAULT_IGNORED_BOTS) if b.strip()}
         self.custom_wav = self.config.get("custom_wav", "")
+        self.non_fol_wav = self.config.get("non_fol_wav", "")
 
         self.setup_styles()
         self.build_ui()
@@ -65,7 +67,9 @@ class TwitchLurkerMonitor:
             "oauth_token": "",
             "sound_alerts": True,
             "popup_alerts": True,
+            "non_fol_alerts": True,
             "custom_wav": "",
+            "non_fol_wav": "",
             "ignored_bots": DEFAULT_IGNORED_BOTS
         }
 
@@ -76,7 +80,9 @@ class TwitchLurkerMonitor:
             "oauth_token": self.token_entry.get().strip().replace("oauth:", ""),
             "sound_alerts": self.sound_var.get(),
             "popup_alerts": self.popup_var.get(),
+            "non_fol_alerts": self.non_fol_var.get(),
             "custom_wav": self.custom_wav,
+            "non_fol_wav": self.non_fol_wav,
             "ignored_bots": sorted(self.ignored_bots)
         }
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
@@ -142,11 +148,14 @@ class TwitchLurkerMonitor:
 
         self.sound_var = tk.BooleanVar(value=self.config.get("sound_alerts", True))
         self.popup_var = tk.BooleanVar(value=self.config.get("popup_alerts", True))
+        self.non_fol_var = tk.BooleanVar(value=self.config.get("non_fol_alerts", True))
 
         tk.Checkbutton(top_frame, text="Sound", variable=self.sound_var, bg="#18181b", fg="#efeff1",
                        selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=3)
         tk.Checkbutton(top_frame, text="Popup", variable=self.popup_var, bg="#18181b", fg="#efeff1",
                        selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=3)
+        tk.Checkbutton(top_frame, text="Non-Fol Alert", variable=self.non_fol_var, bg="#18181b", fg="#ffb3ba",
+                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#ffb3ba").pack(side="left", padx=3)
         auth_frame = tk.Frame(self.root, bg="#18181b", pady=6, padx=15)
         auth_frame.pack(fill="x")
 
@@ -208,8 +217,8 @@ class TwitchLurkerMonitor:
         scrollbar.pack(side="right", fill="y")
     def open_sound_settings(self):
         win = tk.Toplevel(self.root)
-        win.title("VIP / Mod Alert Sound")
-        win.geometry("430x200")
+        win.title("Custom Alert Sounds (.wav)")
+        win.geometry("470x340")
         win.configure(bg="#18181b")
         win.transient(self.root)
         win.grab_set()
@@ -220,40 +229,72 @@ class TwitchLurkerMonitor:
         except Exception:
             pass
 
-        tk.Label(win, text="VIP / Mod Join Alert Sound (.wav)", bg="#18181b", fg="#efeff1",
-                 font=("Segoe UI", 10, "bold")).pack(pady=(14, 6))
+        # --- Section 1: VIP / Mod Alert Sound ---
+        tk.Label(win, text="1. VIP / Mod Join Alert Sound (.wav)", bg="#18181b", fg="#00f593",
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=20, pady=(14, 4))
 
-        current_name = os.path.basename(self.custom_wav) if (self.custom_wav and os.path.exists(self.custom_wav)) else "Default Two-Tone Chime"
-        path_label = tk.Label(win, text=f"Current: {current_name}", bg="#26262c", fg="#00f593",
-                              font=("Segoe UI", 9), padx=10, pady=6)
-        path_label.pack(fill="x", padx=20, pady=6)
+        vip_name = os.path.basename(self.custom_wav) if (self.custom_wav and os.path.exists(self.custom_wav)) else "Default Two-Tone Chime"
+        vip_label = tk.Label(win, text=f"Current: {vip_name}", bg="#26262c", fg="#efeff1",
+                             font=("Segoe UI", 9), padx=10, pady=5, anchor="w")
+        vip_label.pack(fill="x", padx=20, pady=2)
 
-        def choose_wav():
-            fp = filedialog.askopenfilename(
-                title="Select Alert Sound (.wav)",
-                filetypes=[("WAV Audio Files", "*.wav")]
-            )
+        def choose_vip_wav():
+            fp = filedialog.askopenfilename(title="Select VIP/Mod Alert Sound (.wav)", filetypes=[("WAV Audio Files", "*.wav")])
             if fp:
                 self.custom_wav = fp
                 self.save_config()
-                path_label.config(text=f"Current: {os.path.basename(fp)}")
+                vip_label.config(text=f"Current: {os.path.basename(fp)}")
                 self.play_alert_sound()
 
-        def reset_default():
+        def reset_vip_wav():
             self.custom_wav = ""
             self.save_config()
-            path_label.config(text="Current: Default Two-Tone Chime")
+            vip_label.config(text="Current: Default Two-Tone Chime")
             self.play_alert_sound()
 
-        btn_row = tk.Frame(win, bg="#18181b", pady=12)
-        btn_row.pack()
+        vip_row = tk.Frame(win, bg="#18181b", pady=4)
+        vip_row.pack(anchor="w", padx=20)
+        tk.Button(vip_row, text="Browse .WAV...", bg="#9147ff", fg="white", font=("Segoe UI", 9, "bold"),
+                  relief="flat", padx=10, pady=4, command=choose_vip_wav, cursor="hand2").pack(side="left", padx=(0, 6))
+        tk.Button(vip_row, text="Default Chime", bg="#26262c", fg="#efeff1", font=("Segoe UI", 9),
+                  relief="flat", padx=10, pady=4, command=reset_vip_wav, cursor="hand2").pack(side="left", padx=(0, 6))
+        tk.Button(vip_row, text="Test", bg="#26262c", fg="#00f593", font=("Segoe UI", 9, "bold"),
+                  relief="flat", padx=10, pady=4, command=self.play_alert_sound, cursor="hand2").pack(side="left")
 
-        tk.Button(btn_row, text="Browse .WAV...", bg="#9147ff", fg="white", font=("Segoe UI", 9, "bold"),
-                  relief="flat", padx=12, pady=5, command=choose_wav, cursor="hand2").pack(side="left", padx=6)
-        tk.Button(btn_row, text="Use Default Chime", bg="#26262c", fg="#efeff1", font=("Segoe UI", 9),
-                  relief="flat", padx=10, pady=5, command=reset_default, cursor="hand2").pack(side="left", padx=6)
-        tk.Button(btn_row, text="Done", bg="#26262c", fg="#efeff1", font=("Segoe UI", 9),
-                  relief="flat", padx=12, pady=5, command=win.destroy, cursor="hand2").pack(side="left", padx=6)
+        # --- Section 2: Non-Follower Alert Sound ---
+        tk.Label(win, text="2. Non-Follower Join Alert Sound (.wav)", bg="#18181b", fg="#ffb3ba",
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=20, pady=(16, 4))
+
+        nf_name = os.path.basename(self.non_fol_wav) if (self.non_fol_wav and os.path.exists(self.non_fol_wav)) else "Default Low Warning Beep"
+        nf_label = tk.Label(win, text=f"Current: {nf_name}", bg="#26262c", fg="#efeff1",
+                            font=("Segoe UI", 9), padx=10, pady=5, anchor="w")
+        nf_label.pack(fill="x", padx=20, pady=2)
+
+        def choose_nf_wav():
+            fp = filedialog.askopenfilename(title="Select Non-Follower Alert Sound (.wav)", filetypes=[("WAV Audio Files", "*.wav")])
+            if fp:
+                self.non_fol_wav = fp
+                self.save_config()
+                nf_label.config(text=f"Current: {os.path.basename(fp)}")
+                self.play_non_follower_sound()
+
+        def reset_nf_wav():
+            self.non_fol_wav = ""
+            self.save_config()
+            nf_label.config(text="Current: Default Low Warning Beep")
+            self.play_non_follower_sound()
+
+        nf_row = tk.Frame(win, bg="#18181b", pady=4)
+        nf_row.pack(anchor="w", padx=20)
+        tk.Button(nf_row, text="Browse .WAV...", bg="#9147ff", fg="white", font=("Segoe UI", 9, "bold"),
+                  relief="flat", padx=10, pady=4, command=choose_nf_wav, cursor="hand2").pack(side="left", padx=(0, 6))
+        tk.Button(nf_row, text="Default Beep", bg="#26262c", fg="#efeff1", font=("Segoe UI", 9),
+                  relief="flat", padx=10, pady=4, command=reset_nf_wav, cursor="hand2").pack(side="left", padx=(0, 6))
+        tk.Button(nf_row, text="Test", bg="#26262c", fg="#ffb3ba", font=("Segoe UI", 9, "bold"),
+                  relief="flat", padx=10, pady=4, command=self.play_non_follower_sound, cursor="hand2").pack(side="left")
+
+        tk.Button(win, text="Done", bg="#26262c", fg="#efeff1", font=("Segoe UI", 9, "bold"),
+                  relief="flat", padx=18, pady=5, command=win.destroy, cursor="hand2").pack(pady=(18, 10))
 
     def open_bot_blocker(self):
         win = tk.Toplevel(self.root)
@@ -445,6 +486,18 @@ class TwitchLurkerMonitor:
                 pass
         threading.Thread(target=_play, daemon=True).start()
 
+    def play_non_follower_sound(self):
+        def _play():
+            try:
+                if self.non_fol_wav and os.path.exists(self.non_fol_wav):
+                    winsound.PlaySound(self.non_fol_wav, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                else:
+                    winsound.Beep(440, 160)
+                    winsound.Beep(330, 220)
+            except Exception:
+                pass
+        threading.Thread(target=_play, daemon=True).start()
+
     def test_vip_mod_alert(self):
         if self.sound_var.get():
             self.play_alert_sound()
@@ -463,20 +516,39 @@ class TwitchLurkerMonitor:
         if self.popup_var.get():
             self.root.after(0, lambda: self.show_toast_popup(username, badge, self.channel))
 
-    def show_toast_popup(self, username, badge, channel_name):
+    def trigger_non_follower_alert(self, username):
+        if not self.non_fol_var.get() or username in self.alerted_non_followers:
+            return
+        if not self.is_non_follower(username):
+            return
+        self.alerted_non_followers.add(username)
+
+        if self.sound_var.get():
+            self.play_non_follower_sound()
+
+        if self.popup_var.get():
+            self.root.after(0, lambda: self.show_toast_popup(username, "NON-FOLLOWER", self.channel, is_warning=True))
+
+    def show_toast_popup(self, username, badge, channel_name, is_warning=False):
         toast = tk.Toplevel(self.root)
         toast.overrideredirect(True)
         toast.attributes("-topmost", True)
-        toast.configure(bg="#9147ff")
+        toast.configure(bg="#eb0400" if is_warning else "#9147ff")
 
         x = self.root.winfo_rootx() + self.root.winfo_width() - 310
-        y = self.root.winfo_rooty() + 50
+        y = self.root.winfo_rooty() + (130 if is_warning else 50)
         toast.geometry(f"290x70+{x}+{y}")
 
         inner = tk.Frame(toast, bg="#1f1f23", padx=12, pady=8)
         inner.pack(fill="both", expand=True, padx=2, pady=2)
 
-        color = "#00f593" if badge == "MOD" else "#ff69b4"
+        if is_warning:
+            color = "#ff6b6b"
+        elif badge == "MOD":
+            color = "#00f593"
+        else:
+            color = "#ff69b4"
+
         tk.Label(inner, text=f"{badge} JOINED CHAT!", bg="#1f1f23", fg=color, font=("Segoe UI", 9, "bold")).pack(anchor="w")
         tk.Label(inner, text=f"{username} just entered #{channel_name}", bg="#1f1f23", fg="#efeff1", font=("Segoe UI", 10)).pack(anchor="w")
 
@@ -498,6 +570,7 @@ class TwitchLurkerMonitor:
             self.followers_loaded = False
             self.users.clear()
             self.alerted_users.clear()
+            self.alerted_non_followers.clear()
             self.running = True
             self.start_btn.config(text="Stop Monitoring", bg="#eb0400")
             self.channel_entry.config(state="disabled")
@@ -565,6 +638,7 @@ class TwitchLurkerMonitor:
             self.users[username]["badge"] = badge
 
         self.trigger_vip_mod_alert(username, badge)
+        self.trigger_non_follower_alert(username)
 
     def record_part(self, username):
         if not username or username in self.ignored_bots:
@@ -672,7 +746,8 @@ class TwitchLurkerMonitor:
                     else:
                         self.set_status(f"Status: Retrying Helix API ({err})...", "#ffaa00")
 
-            if self.broadcaster_id and poll_count % 4 == 0:
+            # Refresh followers every 60s (12 loops x 5s)
+            if self.broadcaster_id and poll_count % 12 == 0:
                 self.fetch_followers()
             poll_count += 1
 
@@ -706,7 +781,7 @@ class TwitchLurkerMonitor:
                     if user not in current_set:
                         self.record_part(user)
 
-            for _ in range(15):
+            for _ in range(5):
                 if not self.running:
                     break
                 time.sleep(1)
