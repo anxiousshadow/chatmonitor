@@ -23,7 +23,7 @@ class TwitchLurkerMonitor:
     def __init__(self, root):
         self.root = root
         self.root.title("Twitch Lurker Monitor Pro")
-        self.root.geometry("1220x660")
+        self.root.geometry("1260x660")
         self.root.configure(bg="#18181b")
 
         try:
@@ -49,6 +49,8 @@ class TwitchLurkerMonitor:
         self.ignored_bots = {b.strip().lower() for b in self.config.get("ignored_bots", DEFAULT_IGNORED_BOTS) if b.strip()}
         self.custom_wav = self.config.get("custom_wav", "")
         self.non_fol_wav = self.config.get("non_fol_wav", "")
+        self.discord_webhook = self.config.get("discord_webhook", "")
+        self.discord_enabled = self.config.get("discord_enabled", True)
 
         self.setup_styles()
         self.build_ui()
@@ -70,6 +72,8 @@ class TwitchLurkerMonitor:
             "non_fol_alerts": True,
             "custom_wav": "",
             "non_fol_wav": "",
+            "discord_webhook": "",
+            "discord_enabled": True,
             "ignored_bots": DEFAULT_IGNORED_BOTS
         }
 
@@ -83,6 +87,8 @@ class TwitchLurkerMonitor:
             "non_fol_alerts": self.non_fol_var.get(),
             "custom_wav": self.custom_wav,
             "non_fol_wav": self.non_fol_wav,
+            "discord_webhook": self.discord_webhook,
+            "discord_enabled": self.discord_enabled,
             "ignored_bots": sorted(self.ignored_bots)
         }
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
@@ -111,51 +117,56 @@ class TwitchLurkerMonitor:
 
         tk.Label(top_frame, text="Channel:", bg="#18181b", fg="#efeff1", font=("Segoe UI", 10, "bold")).pack(side="left")
         self.channel_entry = tk.Entry(top_frame, bg="#26262c", fg="#efeff1", insertbackground="white",
-                                      font=("Segoe UI", 10), relief="flat", width=15)
+                                      font=("Segoe UI", 10), relief="flat", width=14)
         self.channel_entry.insert(0, self.config.get("channel", ""))
-        self.channel_entry.pack(side="left", padx=(6, 10), ipady=4)
+        self.channel_entry.pack(side="left", padx=(6, 8), ipady=4)
         self.channel_entry.bind("<Return>", lambda e: self.toggle_monitoring())
 
         self.start_btn = tk.Button(top_frame, text="Start Monitoring", bg="#9147ff", fg="white",
-                                   font=("Segoe UI", 10, "bold"), relief="flat", padx=12, pady=4,
+                                   font=("Segoe UI", 10, "bold"), relief="flat", padx=11, pady=4,
                                    command=self.toggle_monitoring, cursor="hand2")
-        self.start_btn.pack(side="left", padx=(0, 6))
+        self.start_btn.pack(side="left", padx=(0, 5))
 
         self.test_btn = tk.Button(top_frame, text="Test Auth", bg="#26262c", fg="#efeff1",
-                                  font=("Segoe UI", 9), relief="flat", padx=9, pady=4,
+                                  font=("Segoe UI", 9), relief="flat", padx=8, pady=4,
                                   command=self.test_auth, cursor="hand2")
-        self.test_btn.pack(side="left", padx=(0, 6))
+        self.test_btn.pack(side="left", padx=(0, 5))
 
         self.bots_btn = tk.Button(top_frame, text="Ignore Bots", bg="#26262c", fg="#efeff1",
-                                  font=("Segoe UI", 9), relief="flat", padx=9, pady=4,
+                                  font=("Segoe UI", 9), relief="flat", padx=8, pady=4,
                                   command=self.open_bot_blocker, cursor="hand2")
-        self.bots_btn.pack(side="left", padx=(0, 6))
+        self.bots_btn.pack(side="left", padx=(0, 5))
 
         self.sound_cfg_btn = tk.Button(top_frame, text="Alert Sound", bg="#26262c", fg="#efeff1",
-                                       font=("Segoe UI", 9), relief="flat", padx=9, pady=4,
+                                       font=("Segoe UI", 9), relief="flat", padx=8, pady=4,
                                        command=self.open_sound_settings, cursor="hand2")
-        self.sound_cfg_btn.pack(side="left", padx=(0, 6))
+        self.sound_cfg_btn.pack(side="left", padx=(0, 5))
+
+        self.discord_btn = tk.Button(top_frame, text="Discord Hook", bg="#5865F2", fg="white",
+                                     font=("Segoe UI", 9, "bold"), relief="flat", padx=8, pady=4,
+                                     command=self.open_discord_settings, cursor="hand2")
+        self.discord_btn.pack(side="left", padx=(0, 5))
 
         self.test_alert_btn = tk.Button(top_frame, text="Test Alert", bg="#26262c", fg="#00f593",
-                                        font=("Segoe UI", 9, "bold"), relief="flat", padx=9, pady=4,
+                                        font=("Segoe UI", 9, "bold"), relief="flat", padx=8, pady=4,
                                         command=self.test_vip_mod_alert, cursor="hand2")
-        self.test_alert_btn.pack(side="left", padx=(0, 6))
+        self.test_alert_btn.pack(side="left", padx=(0, 5))
 
         self.export_btn = tk.Button(top_frame, text="Export CSV", bg="#26262c", fg="#efeff1",
-                                    font=("Segoe UI", 9), relief="flat", padx=9, pady=4,
+                                    font=("Segoe UI", 9), relief="flat", padx=8, pady=4,
                                     command=self.export_csv, cursor="hand2")
-        self.export_btn.pack(side="left", padx=(0, 8))
+        self.export_btn.pack(side="left", padx=(0, 6))
 
         self.sound_var = tk.BooleanVar(value=self.config.get("sound_alerts", True))
         self.popup_var = tk.BooleanVar(value=self.config.get("popup_alerts", True))
         self.non_fol_var = tk.BooleanVar(value=self.config.get("non_fol_alerts", True))
 
         tk.Checkbutton(top_frame, text="Sound", variable=self.sound_var, bg="#18181b", fg="#efeff1",
-                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=3)
+                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=2)
         tk.Checkbutton(top_frame, text="Popup", variable=self.popup_var, bg="#18181b", fg="#efeff1",
-                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=3)
+                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#efeff1").pack(side="left", padx=2)
         tk.Checkbutton(top_frame, text="Non-Fol Alert", variable=self.non_fol_var, bg="#18181b", fg="#ffb3ba",
-                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#ffb3ba").pack(side="left", padx=3)
+                       selectcolor="#26262c", activebackground="#18181b", activeforeground="#ffb3ba").pack(side="left", padx=2)
         auth_frame = tk.Frame(self.root, bg="#18181b", pady=6, padx=15)
         auth_frame.pack(fill="x")
 
@@ -215,6 +226,62 @@ class TwitchLurkerMonitor:
         self.tree.configure(yscrollcommand=scrollbar.set)
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
+
+    def open_discord_settings(self):
+        win = tk.Toplevel(self.root)
+        win.title("Discord Non-Follower Webhook")
+        win.geometry("490x230")
+        win.configure(bg="#18181b")
+        win.transient(self.root)
+        win.grab_set()
+
+        try:
+            base_path = getattr(sys, "_MEIPASS", os.path.abspath("."))
+            win.iconbitmap(os.path.join(base_path, "app_icon.ico"))
+        except Exception:
+            pass
+
+        tk.Label(win, text="Discord Webhook URL (Alerts when Non-Followers Join)", bg="#18181b", fg="#efeff1",
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=20, pady=(14, 6))
+
+        url_entry = tk.Entry(win, bg="#26262c", fg="#efeff1", insertbackground="white",
+                             font=("Segoe UI", 9), relief="flat")
+        url_entry.insert(0, self.discord_webhook)
+        url_entry.pack(fill="x", padx=20, ipady=5)
+
+        enabled_var = tk.BooleanVar(value=self.discord_enabled)
+        tk.Checkbutton(win, text="Enable Discord Webhook Alerts for Non-Followers", variable=enabled_var,
+                       bg="#18181b", fg="#00f593", selectcolor="#26262c",
+                       activebackground="#18181b", activeforeground="#00f593",
+                       font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=20, pady=(10, 6))
+
+        def save_hook():
+            self.discord_webhook = url_entry.get().strip()
+            self.discord_enabled = enabled_var.get()
+            self.save_config()
+            win.destroy()
+
+        def test_hook():
+            hook = url_entry.get().strip()
+            if not hook.startswith("http"):
+                messagebox.showwarning("Invalid URL", "Please paste a valid Discord Webhook URL first.", parent=win)
+                return
+            self.discord_webhook = hook
+            self.discord_enabled = enabled_var.get()
+            self.save_config()
+            ch_display = self.channel or self.channel_entry.get().strip().lower().lstrip("#") or "your_channel"
+            self.send_discord_non_follower("test_non_follower", ch_display, is_test=True)
+            messagebox.showinfo("Sent!", "Test alert sent to your Discord channel!", parent=win)
+
+        btn_row = tk.Frame(win, bg="#18181b", pady=10)
+        btn_row.pack()
+
+        tk.Button(btn_row, text="Save & Close", bg="#5865F2", fg="white", font=("Segoe UI", 9, "bold"),
+                  relief="flat", padx=14, pady=5, command=save_hook, cursor="hand2").pack(side="left", padx=6)
+        tk.Button(btn_row, text="Test Webhook", bg="#26262c", fg="#00f593", font=("Segoe UI", 9, "bold"),
+                  relief="flat", padx=12, pady=5, command=test_hook, cursor="hand2").pack(side="left", padx=6)
+        tk.Button(btn_row, text="Cancel", bg="#26262c", fg="#efeff1", font=("Segoe UI", 9),
+                  relief="flat", padx=12, pady=5, command=win.destroy, cursor="hand2").pack(side="left", padx=6)
     def open_sound_settings(self):
         win = tk.Toplevel(self.root)
         win.title("Custom Alert Sounds (.wav)")
@@ -229,7 +296,6 @@ class TwitchLurkerMonitor:
         except Exception:
             pass
 
-        # --- Section 1: VIP / Mod Alert Sound ---
         tk.Label(win, text="1. VIP / Mod Join Alert Sound (.wav)", bg="#18181b", fg="#00f593",
                  font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=20, pady=(14, 4))
 
@@ -261,7 +327,6 @@ class TwitchLurkerMonitor:
         tk.Button(vip_row, text="Test", bg="#26262c", fg="#00f593", font=("Segoe UI", 9, "bold"),
                   relief="flat", padx=10, pady=4, command=self.play_alert_sound, cursor="hand2").pack(side="left")
 
-        # --- Section 2: Non-Follower Alert Sound ---
         tk.Label(win, text="2. Non-Follower Join Alert Sound (.wav)", bg="#18181b", fg="#ffb3ba",
                  font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=20, pady=(16, 4))
 
@@ -474,6 +539,38 @@ class TwitchLurkerMonitor:
             return "-"
         return "Yes" if username in self.followers else "No"
 
+    def send_discord_non_follower(self, username, channel_name, is_test=False):
+        if not self.discord_enabled or not self.discord_webhook:
+            return
+
+        badge = self.get_badge(username)
+        joined_time = self.now_12hr()
+        profile_url = "/".join(["https:/", "www.twitch.tv", username])
+
+        payload = {
+            "username": "Twitch Lurker Monitor",
+            "embeds": [
+                {
+                    "title": "Test Alert: Non-Follower Joined Chat" if is_test else "Non-Follower Joined Chat",
+                    "description": f"**[{username}]({profile_url})** entered **#{channel_name}** without following.",
+                    "color": 15401984,
+                    "fields": [
+                        {"name": "Badge", "value": badge, "inline": True},
+                        {"name": "Following", "value": "No", "inline": True},
+                        {"name": "Time Joined", "value": joined_time, "inline": True}
+                    ]
+                }
+            ]
+        }
+
+        def _post():
+            try:
+                requests.post(self.discord_webhook, json=payload, timeout=8, verify=certifi.where())
+            except Exception:
+                pass
+
+        threading.Thread(target=_post, daemon=True).start()
+
     def play_alert_sound(self):
         def _play():
             try:
@@ -517,11 +614,16 @@ class TwitchLurkerMonitor:
             self.root.after(0, lambda: self.show_toast_popup(username, badge, self.channel))
 
     def trigger_non_follower_alert(self, username):
-        if not self.non_fol_var.get() or username in self.alerted_non_followers:
+        if username in self.alerted_non_followers:
             return
         if not self.is_non_follower(username):
             return
         self.alerted_non_followers.add(username)
+
+        self.send_discord_non_follower(username, self.channel)
+
+        if not self.non_fol_var.get():
+            return
 
         if self.sound_var.get():
             self.play_non_follower_sound()
